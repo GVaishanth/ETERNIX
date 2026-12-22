@@ -10,9 +10,13 @@ import { EMPTY_RACE_SNAPSHOT, useRaceStore, type RaceResultInfo, type RaceSnapsh
 import { isHeldOnGrid } from './raceStateMachine';
 import { buildRaceRoute, formatRouteIssues, type RaceRoute } from './raceRoute';
 import { PLAYER_ID, RaceDirector, type RaceResult } from './raceDirector';
+import { signedRouteDelta } from './raceProgress';
 import { RewardLedger, type RewardGrant } from './rewards';
 import { eventRivalPaceMps, rivalSpeedCapMps } from './pace';
 import type { RaceEventDefinition, RaceState } from './raceTypes';
+
+/** A distance ahead of the racer, or null when it is behind (no reliable value). */
+const nonNegative = (meters: number): number | null => (meters >= 0 ? meters : null);
 
 /*
  * The race controller (Part 6). It is the only place that connects the race director to the simulation:
@@ -62,6 +66,20 @@ function stopInput(speed: number): InputState {
 
 function distanceXZ(a: { readonly x: number; readonly z: number }, x: number, z: number): number {
   return Math.hypot(a.x - x, a.z - z);
+}
+
+/**
+ * The lane to pass into from `lane`: the lane-change neighbour of the adjacent lane index (on a three-lane highway, the middle
+ * lane has two neighbours, and the one next to it is taken). Ties keep the first in id order, so this is deterministic.
+ */
+function adjacentLateral(graph: LaneGraph, lane: LanePath): LanePath | undefined {
+  let best: LanePath | undefined;
+  for (const id of lane.lateralIds) {
+    const other = graph.byId.get(id);
+    if (!other) continue;
+    if (!best || Math.abs(other.laneIndex - lane.laneIndex) < Math.abs(best.laneIndex - lane.laneIndex)) best = other;
+  }
+  return best;
 }
 
 export class RaceController implements RaceStepHost {
@@ -194,7 +212,11 @@ export class RaceController implements RaceStepHost {
             dir.setRacerPosition(this.racerIdOf(opponent), opponent.state.position.x, opponent.state.position.z);
           }
         }
+        const phaseBefore = dir.state;
+        const passedBefore = dir.player?.gatesPassed;
         dir.update(FIXED_STEP_SECONDS);
+        // A finish, pause or checkpoint reaches the HUD at once, not on the next 10 Hz tick.
+        if (dir.state !== phaseBefore || dir.player?.gatesPassed !== passedBefore) this.publish();
         if (dir.state === 'RACING') this.overtakeRivals();
         // The race may have ended in this update (a finish or the time limit): its results start here.
         if ((dir.state === 'FINISHED' || dir.state === 'FAILED') && entry.resultsAt === null) entry.resultsAt = { x, z };
@@ -326,7 +348,10 @@ export class RaceController implements RaceStepHost {
 
   /** Builds the HUD snapshot from the authoritative race state and writes it to the store. */
   publish(): void {
-    useRaceStore.getState().setSnapshot(this.buildSnapshot());
+    const next = this.buildSnapshot();
+    const store = useRaceStore.getState();
+    // An unchanged tick does not replace the snapshot, so nothing re-renders.
+    if (JSON.stringify(next) !== JSON.stringify(store.snapshot)) store.setSnapshot(next);
   }
 
   private buildSnapshot(): RaceSnapshot {
@@ -341,7 +366,7 @@ export class RaceController implements RaceStepHost {
     const playerRow = dir.standings.find((row) => row.id === PLAYER_ID) ?? null;
     const gates = entry.route.gates;
     const nextGate = player && gates.length > 0 ? gates[player.gatesPassed % gates.length] : undefined;
-    const notices = dir.notices.slice(-3).map((notice) => notice.text);
+    const notices = dir.notices.filter((notice) => !notice.checkpoint).slice(-3).map((notice) => notice.text);
     if (refusal) notices.push(refusal);
     const result: RaceResultInfo | null = dir.result
       ? {
@@ -375,6 +400,12 @@ export class RaceController implements RaceStepHost {
       raceSeconds: session.raceElapsed,
       timeLimitSeconds: session.timeLimitSeconds,
       nextGate: nextGate ? nextGate.label : null,
+      attemptId: session.attemptId,
+      gatesPassed: player ? player.gatesPassed : 0,
+      checkpointTotal: gates.length * Math.max(1, entry.route.laps),
+      gateLabels: gates.map((gate) => gate.label),
+      // The standings' own route distance (routeD): no second estimate.
+      nextGateMeters: nextGate && player && player.onRoute ? nonNegative(signedRouteDelta(nextGate.routeDistanceMeters, player.routeD, entry.route)) : null,
       lap: player && entry.event.type === 'circuit' ? Math.min(entry.event.laps, (playerRow?.lapsDone ?? 0) + 1) : 0,
       laps: entry.event.type === 'circuit' ? entry.event.laps : 0,
       place: playerRow ? playerRow.position : null,
@@ -399,7 +430,7 @@ export class RaceController implements RaceStepHost {
    * Writes the next gate pose of the event in progress into `out`. Returns false when no gate is due (free roam, the
    * approach card, or results).
    */
-  nextGatePose(out: { x: number; z: number; yaw: number }): boolean {
+  nextGatePose(out: { x: number; z: number; yaw: number; heightMeters: number }): boolean {
     const entry = this.active;
     if (!entry) return false;
     const s = entry.director.state;
@@ -412,6 +443,7 @@ export class RaceController implements RaceStepHost {
     out.x = gate.x;
     out.z = gate.z;
     out.yaw = gate.headingRadians;
+    out.heightMeters = gate.heightMeters;
     return true;
   }
 
@@ -509,8 +541,8 @@ export class RaceController implements RaceStepHost {
     for (const rival of rivals) {
       if ((this.laneChangeCooldown.get(rival.id) ?? 0) > 0) continue;
       const lane = this.graph.byId.get(rival.driver.route.laneId);
-      // A lane with no lane-change neighbour (a junction connector) is never changed.
-      const neighbour = lane?.lateralIds[0] !== undefined ? this.graph.byId.get(lane.lateralIds[0]) : undefined;
+      // The nearest lane to pass into: the adjacent lane index, of the same road. A junction connector has none, so it is never changed.
+      const neighbour = lane ? adjacentLateral(this.graph, lane) : undefined;
       if (!lane || !neighbour) continue;
       const s = rival.driver.route.s;
       const heldUp = rivals.some((other) => other !== rival && chainDistance(this.graph, lane.id, s, other.driver.route.laneId, other.driver.route.s, rules.gapMeters) !== null);

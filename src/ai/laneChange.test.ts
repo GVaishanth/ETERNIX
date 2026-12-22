@@ -31,18 +31,28 @@ function stateOn(lane: LanePath, s: number, speed = 10, lateral = 0): VehicleSta
 }
 
 describe('lane-change neighbours', () => {
-  it('a segment lane lists exactly the other lane index of its road and direction', () => {
+  it('a segment lane lists every other lane of its road and direction, and no other', () => {
+    // Lanes per way on each road: two on a city street, three on the highway. Group them to count the others.
+    const lanesByWay = new Map<string, number>();
+    for (const lane of graph.lanes) {
+      if (lane.kind !== 'segment') continue;
+      const key = `${lane.ownerId}:${lane.direction}`;
+      lanesByWay.set(key, (lanesByWay.get(key) ?? 0) + 1);
+    }
     for (const lane of graph.lanes) {
       if (lane.kind !== 'segment') {
         expect(lane.lateralIds, `connector ${lane.id}`).toEqual([]);
         continue;
       }
-      expect(lane.lateralIds.length, lane.id).toBe(1);
-      const other = graph.byId.get(lane.lateralIds[0]!)!;
-      expect(other.ownerId).toBe(lane.ownerId);
-      expect(other.direction).toBe(lane.direction);
-      expect(other.laneIndex).not.toBe(lane.laneIndex);
-      expect(isLaneChange(lane, other)).toBe(true);
+      const others = (lanesByWay.get(`${lane.ownerId}:${lane.direction}`) ?? 0) - 1;
+      expect(lane.lateralIds.length, lane.id).toBe(others);
+      for (const id of lane.lateralIds) {
+        const other = graph.byId.get(id)!;
+        expect(other.ownerId).toBe(lane.ownerId);
+        expect(other.direction).toBe(lane.direction);
+        expect(other.laneIndex).not.toBe(lane.laneIndex);
+        expect(isLaneChange(lane, other)).toBe(true);
+      }
     }
   });
 

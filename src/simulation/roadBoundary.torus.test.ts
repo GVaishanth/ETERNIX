@@ -28,7 +28,7 @@ describe('torus boundary', () => {
   });
 
   it('is the same at a point and one period away', () => {
-    for (const x of [-1195, -600, 0, 900, 1195]) {
+    for (const x of [-1595, -600, 0, 900, 4395]) {
       for (const z of [ROW_Z, -800, 0, 1195]) {
         expect(signedDistance(torus, x + PERIOD, z).distance).toBeCloseTo(signedDistance(torus, x, z).distance, 9);
         expect(signedDistance(torus, x, z - PERIOD).distance).toBeCloseTo(signedDistance(torus, x, z).distance, 9);
@@ -37,10 +37,10 @@ describe('torus boundary', () => {
   });
 
   it('is continuous across the east-west seam, so a road on one side is road on the other', () => {
-    // Just west of the seam (x = 1195) and just east of it (x = 1205, which is -1195 in the base domain). Both on the
-    // H-7 street, which ends at 1190 and continues into the H-(-4) street at -1200.
-    const west = signedDistance(torus, 1195, ROW_Z);
-    const east = signedDistance(torus, 1205, ROW_Z);
+    // Just west of the seam (x = 4395) and just east of it (x = 4405, which is -1595 in the base domain). Both on the
+    // H-23 street, which ends at 4400 and continues into the H--6 street at -1600.
+    const west = signedDistance(torus, 4395, ROW_Z);
+    const east = signedDistance(torus, 4405, ROW_Z);
     expect(west.distance).toBeLessThan(0);
     expect(east.distance).toBeLessThan(0);
     expect(east.segmentId).not.toBeNull();
@@ -63,8 +63,8 @@ describe('torus boundary', () => {
   });
 
   it('gives a unit outward normal across the seam, equal to the normal one period away', () => {
-    const here = normalAt(torus, 1195, ROW_Z + 6);
-    const there = normalAt(torus, 1195 - PERIOD, ROW_Z + 6);
+    const here = normalAt(torus, 4395, ROW_Z + 6);
+    const there = normalAt(torus, 4395 - PERIOD, ROW_Z + 6);
     expect(Math.hypot(here.x, here.z)).toBeCloseTo(1, 6);
     expect(here.x).toBeCloseTo(there.x, 9);
     expect(here.z).toBeCloseTo(there.z, 9);

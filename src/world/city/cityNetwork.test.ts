@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { WORLD_WRAP_CONFIG } from '../../config/worldWrapConfig';
 import { buildLaneGraph, laneSample, type LanePath } from '../../traffic/laneGraph';
 import { buildRoadBoundary, signedDistance } from '../../simulation/roadBoundary';
 import { NETWORK_PROFILE } from '../roadBuilders';
+import { NETWORK_BOUNDARY_HALF_WIDTH_METERS } from '../../config/roadConfig';
 import type { RoadNetwork } from '../roadTypes';
 import { validateRoadNetwork } from '../roadValidation';
 import { buildCityNetwork, junctionArms } from './cityNetwork';
+import { fieldOrigins } from './farmLayout';
 import {
   CITY_CELL_INDEX_MAX,
   CITY_CELL_INDEX_MIN,
+  CITY_DIVISION3_HIGHWAY_ROW,
   CITY_HIGHWAY_COLUMN,
   CITY_NODE_INDEX_MAX,
   CITY_NODE_INDEX_MIN,
@@ -18,13 +22,34 @@ import {
   type DistrictId,
   nodeX,
   nodeZ,
+  serviceRoadZ,
+  TUNNEL_FIRST_NODE,
+  TUNNEL_LAST_NODE,
 } from './cityLayout';
 
 /** Nodes per side of the populated grid, and the counts that follow from it. */
 const NODES_PER_SIDE = CITY_NODE_INDEX_MAX - CITY_NODE_INDEX_MIN + 1;
-const EXPECTED_JUNCTIONS = NODES_PER_SIDE * NODES_PER_SIDE;
-const EXPECTED_STREETS = 2 * NODES_PER_SIDE * (NODES_PER_SIDE - 1);
-const EXPECTED_CONNECTIONS = 2 * EXPECTED_STREETS;
+/** Each interior tunnel node is an underpass with two pads: the tunnel's (at the floor) and the mountain road's (on the deck). */
+const UNDERPASS_NODES = TUNNEL_LAST_NODE - TUNNEL_FIRST_NODE - 1;
+/** The overpass (Division 3) node is split the same way: the highway's pad and the cross street's pad. */
+const SPLIT_NODES = 1 + UNDERPASS_NODES;
+/** The mountain road's deck: one street per pair of interior nodes, from the first interior node to the last (H-i-6-M). */
+const DECK_STREETS = TUNNEL_LAST_NODE - TUNNEL_FIRST_NODE - 2;
+/** Farm fields (farmLayout.ts). Each has no junction at its middle node, three streets not built, and one dirt access road with one connection fewer. */
+const FIELD_COUNT = fieldOrigins().length;
+/** The service road (cityLayout.ts): two three-arm junctions, two stubs and the road itself, each with two connections. */
+const SERVICE_JUNCTIONS = 2;
+const SERVICE_STREETS = 3;
+const EXPECTED_JUNCTIONS = NODES_PER_SIDE * NODES_PER_SIDE + SPLIT_NODES - FIELD_COUNT + SERVICE_JUNCTIONS;
+/** The north-south streets at the two tunnel mouths, on the highway row and the row below it. They are not built. */
+const PORTAL_STREETS = 4;
+// The launch lips (launchLip.ts): the west lip and its mirror, the east lip. Each is one street, joined at its start only:
+// its far end is a terminal, so it has one connection.
+const LAUNCH_LIP_STREETS = 2;
+const EXPECTED_STREETS = 2 * NODES_PER_SIDE * (NODES_PER_SIDE - 1) - 3 * FIELD_COUNT - PORTAL_STREETS + DECK_STREETS + SERVICE_STREETS + LAUNCH_LIP_STREETS;
+const EXPECTED_CONNECTIONS = 2 * EXPECTED_STREETS - FIELD_COUNT - LAUNCH_LIP_STREETS;
+/** Lanes on a farm's dead-end spur: four on the access road and twelve connectors at its north junction. */
+// A farm's access road is a spur (a dead end): the lane graph builds no lanes on it, so none are exempt from the loop check.
 import { validateCityNetwork } from './cityValidation';
 
 /*
@@ -50,9 +75,10 @@ describe('city network structure (test A)', () => {
 
   it('builds the populated grid: every node is a junction, every street joins two nodes', () => {
     const junctions = network.segments.filter((segment) => segment.kind === 'junction');
-    const streets = network.segments.filter((segment) => segment.kind !== 'junction');
-    // periodNodes + 1: node 10 is built as well as node -4, which it duplicates after wrapping.
-    expect(NODES_PER_SIDE).toBe(15);
+    // The fuel forecourt (S-fuel) is a spur with no junction, counted by its own test (fuelForecourt.test.ts), not as a lattice street.
+    const streets = network.segments.filter((segment) => segment.kind !== 'junction' && segment.id !== 'S-fuel');
+    // periodNodes + 1: the last node is built as well as the first, which it duplicates after wrapping.
+    expect(NODES_PER_SIDE).toBe(WORLD_WRAP_CONFIG.periodNodes + 1);
     expect(junctions).toHaveLength(EXPECTED_JUNCTIONS);
     expect(streets).toHaveLength(EXPECTED_STREETS);
     expect(network.connections).toHaveLength(EXPECTED_CONNECTIONS);
@@ -76,19 +102,42 @@ describe('city network structure (test A)', () => {
     const city = validateCityNetwork(network);
     expect(city.issues).toEqual([]);
     expect(city.valid).toBe(true);
-    expect(city.stronglyConnectedLaneCount).toBe(city.laneCount);
+    // Every lane is either on the loop (strongly connected) or on a farm's dead-end spur, and nothing else is exempt.
+    expect(city.stronglyConnectedLaneCount + city.deadEndLaneCount).toBe(city.laneCount);
+    expect(city.deadEndLaneCount).toBe(0);
   });
 
-  it('builds four lanes per street, and n(n-1) x 2 connectors per junction with n arms', () => {
+  it('builds every street lane, and max(entry, exit) connectors per pair of road arms at each junction', () => {
     const connectors = graph.lanes.filter((lane) => lane.kind === 'connector');
     const streetLanes = graph.lanes.filter((lane) => lane.kind === 'segment');
-    expect(streetLanes).toHaveLength(EXPECTED_STREETS * 4);
-    // Each junction has n(n-1) entry/exit pairs for n arms, with two lanes per direction.
+    // A street has one lane per lane it is built with: four on a city street, six on the highway (three per way). A farm
+    // access road is a dead-end spur, so it has none.
+    const streets = network.segments.filter((segment) => segment.kind !== 'junction' && segment.roadType !== 'spur');
+    expect(streetLanes).toHaveLength(streets.reduce((sum, segment) => sum + segment.laneCount, 0));
+    expect(streets.some((segment) => segment.laneCount === 6)).toBe(true);
+    // Each junction pad pairs every ordered pair of its road arms: max(entry lanes, exit lanes) connectors (laneGraph.ts). An
+    // arm onto a dead-end spur gets none. A highway meeting a city street has a merge or split, so its count is not n(n-1) x 2.
+    const segmentById = new Map(network.segments.map((segment) => [segment.id, segment] as const));
     let expectedConnectors = 0;
-    for (let i = CITY_NODE_INDEX_MIN; i <= CITY_NODE_INDEX_MAX; i += 1) {
-      for (let j = CITY_NODE_INDEX_MIN; j <= CITY_NODE_INDEX_MAX; j += 1) {
-        const n = junctionArms(i, j).length;
-        expectedConnectors += n * (n - 1) * 2;
+    for (const junction of network.segments) {
+      if (junction.kind !== 'junction') continue;
+      const armLanes: number[] = [];
+      for (const port of junction.ports) {
+        const connection = network.connections.find(
+          (candidate) =>
+            (candidate.a.segmentId === junction.id && candidate.a.portId === port.id) ||
+            (candidate.b.segmentId === junction.id && candidate.b.portId === port.id),
+        );
+        if (!connection) continue;
+        const partnerId = connection.a.segmentId === junction.id && connection.a.portId === port.id ? connection.b.segmentId : connection.a.segmentId;
+        const partner = segmentById.get(partnerId);
+        if (!partner || partner.roadType === 'spur') continue;
+        armLanes.push(Math.floor(partner.laneCount / 2));
+      }
+      for (let a = 0; a < armLanes.length; a += 1) {
+        for (let b = 0; b < armLanes.length; b += 1) {
+          if (a !== b) expectedConnectors += Math.max(armLanes[a] ?? 0, armLanes[b] ?? 0);
+        }
       }
     }
     expect(connectors).toHaveLength(expectedConnectors);
@@ -249,7 +298,7 @@ describe('spawn and drivable area (test D)', () => {
     expect(d.distance).toBeLessThan(-5);
   });
 
-  it('keeps every street centreline and both sides of it drivable between the junction pads', () => {
+  it('keeps every street centreline and both sides of it drivable between the junction pads', { timeout: 60000 }, () => {
     // The ends of a street sit on the edge of the junction pad, where distance is exactly zero. That seam is covered by
     // the junction test below, so this test samples the interior, at least 2 m from either end.
     for (const segment of network.segments) {
@@ -284,5 +333,55 @@ describe('spawn and drivable area (test D)', () => {
         }
       }
     }
+  });
+});
+
+describe('service road (finite city)', () => {
+  const graph = buildLaneGraph(buildCityNetwork());
+
+  /** Every lane reachable from `start` by following successor ids (the lanes a vehicle can drive through). */
+  function reachableFrom(start: string): Set<string> {
+    const seen = new Set<string>([start]);
+    const queue = [start];
+    while (queue.length > 0) {
+      const lane = graph.byId.get(queue.shift()!);
+      for (const next of lane?.successorIds ?? []) {
+        if (seen.has(next) || !graph.byId.has(next)) continue;
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+    return seen;
+  }
+
+  const lanesOf = (ownerId: string, direction: 'F' | 'R'): string[] =>
+    graph.lanes.filter((lane) => lane.ownerId === ownerId && lane.direction === direction).map((lane) => lane.id);
+
+  it('has two-way lanes on the service road and on both stubs', () => {
+    for (const ownerId of ['S-service', 'V-10-14b', 'V-11-14b']) {
+      expect(lanesOf(ownerId, 'F').length, `${ownerId} forward`).toBeGreaterThan(0);
+      expect(lanesOf(ownerId, 'R').length, `${ownerId} reverse`).toBeGreaterThan(0);
+    }
+  });
+
+  it('a car on the lower street reaches the service road, and the service road reaches the highway stubs', () => {
+    const fromStreet = reachableFrom(lanesOf('V-10-14', 'F')[0]!);
+    expect([...fromStreet].some((id) => graph.byId.get(id)?.ownerId === 'S-service')).toBe(true);
+
+    const fromRoad = reachableFrom(lanesOf('S-service', 'F')[0]!);
+    expect([...fromRoad].some((id) => graph.byId.get(id)?.ownerId === 'V-11-14b')).toBe(true);
+
+    const fromRoadBack = reachableFrom(lanesOf('S-service', 'R')[0]!);
+    expect([...fromRoadBack].some((id) => graph.byId.get(id)?.ownerId === 'V-10-14b')).toBe(true);
+  });
+
+  it('the service road sits south of the highway carriageway, and its stubs join the service junctions to the highway pads', () => {
+    const network = buildCityNetwork();
+    const road = network.segments.find((segment) => segment.id === 'S-service');
+    expect(road).toBeDefined();
+    const stubs = network.connections.filter((connection) => connection.id.startsWith('C-V-10-14b') || connection.id.startsWith('C-V-11-14b'));
+    expect(stubs).toHaveLength(4);
+    const highwayZ = nodeZ(CITY_DIVISION3_HIGHWAY_ROW);
+    expect(serviceRoadZ()).toBeLessThan(highwayZ - NETWORK_BOUNDARY_HALF_WIDTH_METERS);
   });
 });

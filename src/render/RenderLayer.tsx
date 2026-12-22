@@ -15,6 +15,16 @@ import { FollowingGround, NetworkGround, RoadNetworkScene } from './RoadNetworkS
 import { WORLD_WRAP_CONFIG } from '../config/worldWrapConfig';
 import { StreamedWorld } from './StreamedWorld';
 import { CityScenery } from './CityScenery';
+import { TunnelWalkMesh } from './TunnelWalkMesh';
+import { TunnelLightMesh } from './TunnelLightMesh';
+import { launchMarkersWhole, tunnelLampsWhole } from '../world/city/tunnelLights';
+import { LaunchSupportMesh } from './LaunchSupportMesh';
+import { launchSupportWhole } from '../world/city/launchSupport';
+import { TunnelPortalMesh } from './TunnelPortalMesh';
+import { tunnelPortalWhole } from '../world/city/tunnelPortal';
+import { JunctionCurbMesh } from './JunctionCurbMesh';
+import { junctionCurbsWhole } from '../world/city/junctionCurbs';
+import { tunnelWalkWhole } from '../world/city/tunnelBore';
 import { WORLD_STREAMING_CONFIG } from '../config/worldStreamingConfig';
 import { createCityStreamingSet } from '../world/city/cityChunks';
 import { CITY_PROP_BLOCKS } from '../world/city/cityProps';
@@ -29,6 +39,13 @@ import { RaceLayer } from './RaceLayer';
 import { RaceVisualPool } from './raceVisuals';
 import { Environment } from './Environment';
 import { TireSmoke } from './TireSmoke';
+import { TollGates } from './TollGates';
+import { RailCrossing } from './RailCrossing';
+import { TrafficSignals } from './TrafficSignals';
+import { buildSignalJunctions } from '../traffic/trafficSignals';
+import { levelCrossingLayout } from '../world/city/roadsideLayout';
+import { tollGateLayouts } from '../world/city/tollGate';
+import { FINITE_WORLD_WRAP_PERIOD_METERS } from '../simulation/tollGates';
 import { PresentationProbe } from './PresentationProbe';
 import type { RaceController } from '../race/raceController';
 import { RACE_OPPONENT_CAPACITY } from '../config/raceConfig';
@@ -102,6 +119,13 @@ export function RenderLayer({ simulation, input, world, race, pursuit }: RenderL
   const worldRoot = useRef<Group>(null);
   const followGround = useRef<Group>(null);
   const [originTargets] = useState(() => ({ root: worldRoot, ground: followGround }));
+  // Toll gates sit on the mountain road above the tunnel. Only city worlds have a deck; a finite world has no period.
+  const [tollLayouts] = useState(() => (world.city && network ? tollGateLayouts(network) : []));
+  const tollPeriod = network?.periodMeters ?? FINITE_WORLD_WRAP_PERIOD_METERS;
+  // The level crossing on the highway (city worlds only).
+  const [railLayout] = useState(levelCrossingLayout);
+  // The traffic signals at the main junctions (city worlds with lanes).
+  const [signalJunctions] = useState(() => (world.city && world.lanes ? buildSignalJunctions(world.lanes) : []));
   const [streaming] = useState(() =>
     WORLD_STREAMING_CONFIG.enabled && world.city && network
       ? createCityStreamingSet(network, world.city.scenery, CITY_PROP_BLOCKS)
@@ -119,6 +143,9 @@ export function RenderLayer({ simulation, input, world, race, pursuit }: RenderL
       <SimRoot groupRef={worldRoot}>
         {/* Tire smoke is in the car's frame (SimRoot flips z), so it lines up with the wheels. */}
         <TireSmoke />
+        {tollLayouts.length > 0 ? <TollGates layouts={tollLayouts} periodMeters={tollPeriod} /> : null}
+        {world.city && network ? <RailCrossing layout={railLayout} periodMeters={tollPeriod} /> : null}
+        {signalJunctions.length > 0 ? <TrafficSignals junctions={signalJunctions} periodMeters={network?.periodMeters ?? null} /> : null}
         {network && bounds ? (
           <>
             {world.periodMeters !== null ? (
@@ -132,6 +159,11 @@ export function RenderLayer({ simulation, input, world, race, pursuit }: RenderL
               <>
                 <RoadNetworkScene network={network} />
                 {world.city ? <CityScenery scenery={world.city.scenery} /> : null}
+                {world.city ? <TunnelWalkMesh buffers={tunnelWalkWhole()} /> : null}
+                {world.city ? <TunnelLightMesh lamps={tunnelLampsWhole()} markers={launchMarkersWhole()} /> : null}
+                {world.city ? <LaunchSupportMesh supports={launchSupportWhole()} /> : null}
+                {world.city ? <TunnelPortalMesh portals={tunnelPortalWhole()} /> : null}
+                {world.city ? <JunctionCurbMesh buffers={junctionCurbsWhole(network)} /> : null}
               </>
             )}
             {RoadDebugOverlay ? (

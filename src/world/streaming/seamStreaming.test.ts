@@ -179,7 +179,7 @@ describe('gap probe', () => {
   });
 
   it('counts only inactive chunks with content, once each', () => {
-    const samples = aheadSamples({ x: 1190, z: -401.8 }, { x: 1, z: 0 }, sampling);
+    const samples = aheadSamples({ x: 4390, z: -401.8 }, { x: 1, z: 0 }, sampling);
     const everything = countUnloadedAhead(index, samples, () => false);
     expect(everything).toBeGreaterThan(0);
     expect(countUnloadedAhead(index, samples, () => true)).toBe(0);
@@ -253,17 +253,18 @@ describe('seam invariants', () => {
 
   it('forward priority holds across the seam: the chunk ahead outranks the chunk behind, both ways', () => {
     const bias = CFG.forwardPriorityBias;
-    // Eastbound, just west of the seam at x = 1200. Ahead is kx 3 (x 1200..1600), behind is kx 1 (x 400..800).
-    const east = { x: 1190, z: -401.8 };
+    // The seam is at x = 4400 (base -1600). Eastbound, just west of it at x = 4390. Ahead is kx 11 (x 4400..4800),
+    // behind is kx 9 (x 3600..4000).
+    const east = { x: 4390, z: -401.8 };
     const eastFwd = { x: 1, z: 0 };
-    const eastAhead = chunkPriority(index, { kx: 3, kz: -2 }, east, eastFwd, bias);
-    const eastBehind = chunkPriority(index, { kx: 1, kz: -2 }, east, eastFwd, bias);
+    const eastAhead = chunkPriority(index, { kx: 11, kz: -2 }, east, eastFwd, bias);
+    const eastBehind = chunkPriority(index, { kx: 9, kz: -2 }, east, eastFwd, bias);
     expect(eastAhead).toBeLessThan(eastBehind);
-    // Westbound, just east of the seam. Ahead is kx 2 (x 800..1200), behind is kx 4 (x 1600..2000).
-    const west = { x: 1210, z: -398.2 };
+    // Westbound, just east of the seam at x = 4410. Ahead is kx 10 (x 4000..4400), behind is kx 12 (x 4800..5200).
+    const west = { x: 4410, z: -398.2 };
     const westFwd = { x: -1, z: 0 };
-    const westAhead = chunkPriority(index, { kx: 2, kz: -2 }, west, westFwd, bias);
-    const westBehind = chunkPriority(index, { kx: 4, kz: -2 }, west, westFwd, bias);
+    const westAhead = chunkPriority(index, { kx: 10, kz: -2 }, west, westFwd, bias);
+    const westBehind = chunkPriority(index, { kx: 12, kz: -2 }, west, westFwd, bias);
     expect(westAhead).toBeLessThan(westBehind);
   });
 });

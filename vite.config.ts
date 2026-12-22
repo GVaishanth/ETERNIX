@@ -1,5 +1,12 @@
+import os from 'node:os';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+
+// Test workers are bounded by memory as well as CPUs. On a 2 GB sandbox, several workers ran out of memory and the OOM
+// killer ended the run (exit 137); one worker passed the full suite. A worker needs about 2.5 GB, so 2 GB gives 1
+// worker, 8 GB gives 3, and more memory or CPUs raise the count up to the CPU count.
+const TEST_WORKER_MEMORY_BYTES = 2.5e9;
+const testWorkers = Math.max(1, Math.min(os.availableParallelism(), Math.floor(os.totalmem() / TEST_WORKER_MEMORY_BYTES)));
 
 // Dev/preview servers bind to 0.0.0.0 so the sandbox live-preview proxy can reach them.
 // allowedHosts must include the preview domain, or Vite rejects the proxied Host header.
@@ -38,5 +45,10 @@ export default defineConfig(({ command }) => ({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // The city and pursuit tests run slowly on the 2-CPU sandbox under full-suite load; the default 5 s is too tight.
+    testTimeout: 30_000,
+    pool: 'threads',
+    maxWorkers: testWorkers,
+    minWorkers: 1,
   },
 }));

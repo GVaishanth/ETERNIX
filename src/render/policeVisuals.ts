@@ -4,7 +4,8 @@ import type { PoliceVisualUnit } from '../pursuit/pursuitController';
 import { TrafficVisualPool, type VisualView } from './trafficVisuals';
 
 /*
- * Police visuals (Part 7). Police cars are sedans in a police livery, with a roof light bar. The pool is the traffic
+ * Police visuals (Part 7). Police cars are sedans in a police livery: white upper body and roof, a navy lower band, and a
+ * roof light bar. The livery has no lettering, so there is no text to get wrong. The pool is the traffic
  * visual pool, with a decoration hook that runs once per built model. Lights are emissive, not light sources, so the
  * cost is fixed: no point lights, and no allocation per frame. Lights flash only for pursuing units.
  *
@@ -81,6 +82,8 @@ export class PoliceVisualPool {
     this.base ??= this.track(new MeshStandardMaterial({ color: POLICE_BASE_COLOUR, roughness: 0.6, metalness: 0.2 }));
     model.traverse((child) => {
       if (child instanceof Mesh && (child.name === 'Body' || child.name === 'Roof')) child.material = this.paint!;
+      // Japanese patrol style: white upper body, navy lower band. No lettering.
+      if (child instanceof Mesh && child.name === 'TrimBand') child.material = this.base!;
     });
     this.lampGeometry ??= new BoxGeometry(0.34, 0.12, 0.24);
     const red = this.track(new MeshStandardMaterial({ color: RED_COLOUR, emissive: RED_COLOUR, emissiveIntensity: LAMP_DARK }));

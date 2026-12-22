@@ -15,7 +15,7 @@ import { playerFootprintFromConfig } from './trafficRuntime';
 import { TrafficSystem } from './trafficSystem';
 
 /*
- * Stage D step 2: traffic on the loop. The seam lies at base x = +1600 (node 10 ≡ node -4, the base origin is -1200). Traffic is simulated in the
+ * Stage D step 2: traffic on the loop. The seam lies at logical x = +4400 (node 24 ≡ node -6, the base origin is -1600). Traffic is simulated in the
  * base domain, so motion, recycling, contact and pairs must all be measured across that seam.
  */
 
@@ -29,8 +29,8 @@ const DT = 1 / 60;
 const FAR_VIEW: PlayerPose = { x: 0, z: 0, yaw: 0, speed: 0 };
 
 /**
- * An eastbound segment lane that ends at the seam (logical x near +1600), and the eastbound segment that starts just past
- * it (base x near -1200). Connectors are skipped: the car is spawned on segments, and the seam crossing comes from the
+ * An eastbound segment lane that ends at the seam (logical x near +4400), and the eastbound segment that starts just past
+ * it (base x near -1600). Connectors are skipped: the car is spawned on segments, and the seam crossing comes from the
  * lane walk. The seam pair is found by position, not by lane id.
  */
 function seamLanes(): { before: LanePath; after: LanePath } {
@@ -38,11 +38,11 @@ function seamLanes(): { before: LanePath; after: LanePath } {
   const before = graph.lanes.find((lane) => {
     const end = lane.points[lane.points.length - 1];
     const heading = lane.headings[lane.headings.length - 1] ?? 0;
-    return eastbound(lane) && !!end && Math.sin(heading) > 0.99 && end.x > 1500 && end.x < 1610;
+    return eastbound(lane) && !!end && Math.sin(heading) > 0.99 && end.x > 4300 && end.x < 4410;
   });
   const after = graph.lanes.find((lane) => {
     const start = lane.points[0];
-    return eastbound(lane) && !!start && start.x < -1100 && start.x > -1210;
+    return eastbound(lane) && !!start && start.x < -1500 && start.x > -1610;
   });
   if (!before || !after) throw new Error('no eastbound segment pair across the seam on the loop');
   return { before, after };
@@ -82,7 +82,7 @@ describe('loop traffic: motion across the seam', () => {
       worstStep = Math.max(worstStep, Math.hypot(stepX, stepZ));
       prevX = vehicle.x;
       prevZ = vehicle.z;
-      if (vehicle.x > 1000) sawEastSide = true;
+      if (vehicle.x > 4000) sawEastSide = true;
       if (vehicle.x < -1000) sawWestSide = true;
       if (vehicle.laneId === SEAM_AFTER.id) laneAfterSeam = true;
     }
@@ -157,21 +157,22 @@ describe('loop traffic: vehicle pairs across the seam', () => {
   }
 
   it('pairs two overlapping vehicles across the seam once, and not at all on a finite world', () => {
-    // 2.5 m apart across the seam (1598 to -1199.5, which is 1600.5, wraps to +2.5 m), which overlaps a 4.5 m sedan.
-    const { vehicles, boxes, hash } = boxesForPair(1598, -1199.5);
+    // 2.5 m apart across the seam (4398 to -1599.5, which is 4400.5, wraps to +2.5 m), which overlaps a 4.5 m sedan.
+    const { vehicles, boxes, hash } = boxesForPair(4398, -1599.5);
     const out: TrafficPair[] = [];
     const scratch: number[] = [];
     findTrafficPairs(vehicles, boxes, hash, out, scratch, PERIOD);
     expect(out.length).toBe(1);
     expect(out[0]?.a.id).toBe(0);
     expect(out[0]?.b.id).toBe(1);
-    // The same two boxes on an unwrapped world are 2797.5 m apart: no pair.
+    // The same two boxes on an unwrapped world are 5997.5 m apart: no pair.
     findTrafficPairs(vehicles, boxes, hash, out, scratch, null);
     expect(out.length).toBe(0);
   });
 
   it('does not pair vehicles that are far apart across the seam', () => {
-    const { vehicles, boxes, hash } = boxesForPair(1100, -1100);
+    // 600 m apart across the seam (3900 to -1500, which is 4500): well outside the pair distance.
+    const { vehicles, boxes, hash } = boxesForPair(3900, -1500);
     const out: TrafficPair[] = [];
     findTrafficPairs(vehicles, boxes, hash, out, [], PERIOD);
     expect(out.length).toBe(0);

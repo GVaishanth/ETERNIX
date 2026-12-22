@@ -56,6 +56,12 @@ export type RaceProgressEvent =
 const NO_EVENTS: readonly RaceProgressEvent[] = Object.freeze([]);
 
 /**
+ * A relocation past a circuit's closing gate is credited only when the racer was this close to the line before the
+ * relocation (route metres). Further back, the hold stands and the racer must drive back through the line.
+ */
+const RELOCATION_LINE_CREDIT_METERS = 150;
+
+/**
  * A racer at the start of an attempt. `gridRouteD` is where the racer stands. `legRefD` is the route distance the leg is
  * measured from: the start line, so a racer on the grid is behind it by its row, and the standings start in grid order.
  */
@@ -126,6 +132,7 @@ export function nearestRouteSample(
   const n = xs.length;
   if (n < 2) return null;
   const L = route.totalMeters;
+  const period = route.periodMeters;
   const window = RACE_CONFIG.progressWindowMeters;
 
   let best: NearestRouteSample | null = null;
@@ -144,12 +151,16 @@ export function nearestRouteSample(
     const vz = bz - az;
     // A route that crosses the seam has one segment about a period long, from one side of the seam to the other. That is
     // not road. Left in, it would be the nearest segment for any car on the same row, with a wrong route distance.
-    if (route.periodMeters !== undefined && Math.hypot(vx, vz) > route.periodMeters / 2) continue;
+    if (period !== undefined && Math.hypot(vx, vz) > period / 2) continue;
+    // The point is taken in this segment's frame: the copy of (x, z) nearest the segment start. The racer and the lane
+    // can be stored a period apart (the base edge can cut a lane), and the same place must match either way.
+    const qx = nearestCopy(x, ax, period);
+    const qz = nearestCopy(z, az, period);
     const lenSq = vx * vx + vz * vz;
-    const t = lenSq > 0 ? Math.min(1, Math.max(0, ((x - ax) * vx + (z - az) * vz) / lenSq)) : 0;
+    const t = lenSq > 0 ? Math.min(1, Math.max(0, ((qx - ax) * vx + (qz - az) * vz) / lenSq)) : 0;
     const px = ax + vx * t;
     const pz = az + vz * t;
-    const distance = Math.hypot(x - px, z - pz);
+    const distance = Math.hypot(qx - px, qz - pz);
     const d = route.cyclic ? (((startD + (endD - startD) * t) % L) + L) % L : startD + (endD - startD) * t;
     const candidate = { d, distance };
     if (best === null || distance < best.distance) best = candidate;
@@ -210,6 +221,14 @@ export function routeFrame(value: number, route: Pick<RaceRoute, 'periodMeters'>
   return route.periodMeters === undefined ? value : wrapToBase(value, route.periodMeters);
 }
 
+/**
+ * The copy of `value` nearest to `reference` on the period, or `value` itself when there is no period. Route geometry and
+ * the racer's stored position can sit a period apart, so both are compared through the copy nearest the geometry.
+ */
+function nearestCopy(value: number, reference: number, period: number | undefined): number {
+  return period === undefined ? value : reference + wrapDelta(reference, value, period);
+}
+
 function advanceRacer(
   progress: RacerProgress,
   route: RaceRoute,
@@ -253,6 +272,18 @@ function advanceRacer(
       const toGate = signedRouteDelta(expectedGate.routeDistanceMeters, oldD, route);
       const toTarget = signedRouteDelta(near.d, oldD, route);
       if (toGate > 0 && toTarget >= toGate) {
+        // A closing gate on a circuit cannot be driven back through for one gate: the way back is a full lap. A car
+        // that was close to the line and is relocated just past it (a stuck or off-road recovery to the nearest pose)
+        // would therefore be stranded for the rest of the race. Credit the line instead, as the car had reached it.
+        // Far from the line the hold stands, so a long relocation cannot skip the gate.
+        if (route.cyclic && expectedGate.closesLap && toGate <= RELOCATION_LINE_CREDIT_METERS) {
+          progress.routeD = expectedGate.routeDistanceMeters;
+          // Before the first gate the finish line is the launch line: a relocation there is silent, as a launch is.
+          if (progress.gatesPassed === 0) return { events: NO_EVENTS, finishedNow: false };
+          const events: RaceProgressEvent[] = [];
+          const finished = passGate(progress, route, expectedGate, raceTimeSeconds, finishOrderNext, events);
+          return { events, finishedNow: finished };
+        }
         progress.routeD = expectedGate.routeDistanceMeters;
         progress.relocationsHeld += 1;
         return { events: [{ kind: 'relocation-held', racerId: progress.id, gateId: expectedGate.id }], finishedNow: false };
@@ -270,7 +301,10 @@ function advanceRacer(
   for (let g = 0; g < G; g += 1) {
     const gate = gates[g];
     if (!gate) continue;
-    if (!crossesGate(gate, progress.prevX, progress.prevZ, progress.prevX + dx, progress.prevZ + dz, RACE_CONFIG.gateHalfWidthMeters)) continue;
+    // The step, in the gate's frame: the copy of the previous position nearest the gate, then the same short step.
+    const fromX = nearestCopy(progress.prevX, gate.x, period);
+    const fromZ = nearestCopy(progress.prevZ, gate.z, period);
+    if (!crossesGate(gate, fromX, fromZ, fromX + dx, fromZ + dz, RACE_CONFIG.gateHalfWidthMeters)) continue;
     const expectedIndex = progress.gatesPassed % G;
     // The gate just passed. Nothing is "just passed" before the first gate, so that case has no previous gate.
     const previousIndex = progress.gatesPassed > 0 ? (expectedIndex - 1 + G) % G : -1;

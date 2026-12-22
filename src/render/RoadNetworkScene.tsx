@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
-import { BoxGeometry, type Group, type InstancedMesh } from 'three';
+import { BoxGeometry, type Group, type InstancedMesh, NotEqualStencilFunc } from 'three';
+import { POND_HOLE_STENCIL } from '../world/city/pondLayout';
 import { COLORS, createRoadMaterials, postMatrices, POST_HEIGHT_METERS, POST_SIZE_METERS, toBufferGeometry } from './roadRenderShared';
 import { ROAD_NETWORK_CONFIG } from '../config/roadConfig';
 import { registerAsphalt } from './surfaceRegistry';
@@ -100,7 +101,8 @@ export function FollowingGround({ groupRef, sizeMeters }: { groupRef: RefObject<
     <group ref={groupRef}>
       <mesh name="Ground" rotation={[-Math.PI / 2, 0, 0]} position={[0, ROAD_NETWORK_CONFIG.groundYMeters, 0]}>
         <planeGeometry args={[sizeMeters, sizeMeters]} />
-        <meshStandardMaterial color={COLORS.ground} roughness={1} />
+        {/* The ground skips the pond's mask (PondHoleMask), so a sunken pond shows through it. */}
+        <meshStandardMaterial color={COLORS.ground} roughness={1} stencilWrite stencilRef={POND_HOLE_STENCIL} stencilFunc={NotEqualStencilFunc} />
       </mesh>
     </group>
   );

@@ -1,5 +1,4 @@
 import type { Vec3 } from '../core/types';
-import { NETWORK_BOUNDARY_HALF_WIDTH_METERS, NETWORK_LANE_COUNT, ROAD_NETWORK_CONFIG } from '../config/roadConfig';
 import { offsetPoint, sampleAtDistance } from './roadGeometry';
 import type { RoadNetwork, RoadSegment } from './roadTypes';
 import { validateRoadNetwork } from './roadValidation';
@@ -131,16 +130,16 @@ export function buildRoadDebugData(network: RoadNetwork): RoadDebugData {
       labels.push({ text: segment.id, position: { x: mid.x, y: 4, z: mid.z } });
       collector.polyline('centerline', segment.centerline.points.map((p) => ({ x: p.x, y: 0, z: p.z })));
 
-      // Lane centres: ±1 and ±3 lane widths from the centre.
+      // Lane centres: one per lane of each direction, at this segment's lane width (a highway has more lanes).
       const laneOffsets: number[] = [];
-      for (let lane = 1; lane <= NETWORK_LANE_COUNT / 2; lane += 1) {
-        laneOffsets.push((lane - 0.5) * ROAD_NETWORK_CONFIG.laneWidthMeters, -(lane - 0.5) * ROAD_NETWORK_CONFIG.laneWidthMeters);
+      for (let lane = 1; lane <= segment.laneCount / 2; lane += 1) {
+        laneOffsets.push((lane - 0.5) * segment.laneWidthMeters, -(lane - 0.5) * segment.laneWidthMeters);
       }
       for (const offset of laneOffsets) collector.polyline('lane', polylineOffset(segment, offset));
 
       // Collision boundary: both outer edges.
-      collector.polyline('boundary', polylineOffset(segment, NETWORK_BOUNDARY_HALF_WIDTH_METERS));
-      collector.polyline('boundary', polylineOffset(segment, -NETWORK_BOUNDARY_HALF_WIDTH_METERS));
+      collector.polyline('boundary', polylineOffset(segment, segment.boundaryHalfWidthMeters));
+      collector.polyline('boundary', polylineOffset(segment, -segment.boundaryHalfWidthMeters));
     }
 
     if (segment.junction) {
@@ -161,7 +160,7 @@ export function buildRoadDebugData(network: RoadNetwork): RoadDebugData {
     for (const port of segment.ports) {
       const forward = Math.atan2(port.outward.x, port.outward.z) + Math.PI;
       const sideways = { x: Math.cos(forward), y: 0, z: -Math.sin(forward) };
-      const half = NETWORK_BOUNDARY_HALF_WIDTH_METERS;
+      const half = segment.boundaryHalfWidthMeters;
       const p = port.position;
       collector.add(
         'segmentCut',

@@ -5,6 +5,7 @@
  * Progression chain (the first complete loop):
  *   warm-up race  ->  Mara Quill (rival, ladder 5)  ->  Teo Varga (4)  ->  Juno Ashdown (3)  ->  Kai Mensah (2)
  *   Division 2 (Urban Syndicate) closes with Ren Adair (ladder 1, the top), who is beaten last.
+ * Each division has seven career events. Open races (anytime: true) are listed separately and are always playable.
  * Every step needs the one before it (see prerequisites). Milestones and ranks are separate from that chain.
  *
  * validateCareerCatalogue() checks references, unique ids, ladder positions, rank order, and prerequisite cycles. The
@@ -105,7 +106,7 @@ const CAREER_EVENTS_BASE: readonly CareerEventDefinition[] = [
     completion: 'finish',
     reputationReward: 10,
     prerequisites: [],
-    objective: { id: 'under-200s', label: 'Finish under 200 seconds', maxSeconds: 200, reputationReward: 5 },
+    objective: { id: 'under-388s', label: 'Finish under 388 seconds', maxSeconds: 388, reputationReward: 5 },
   },
   {
     id: 'rival-mara-challenge',
@@ -196,7 +197,7 @@ const DIVISION_ONE_EVENTS: readonly CareerEventDefinition[] = [
   {
     id: 'career-checkpoint-run',
     title: 'Checkpoint Run',
-    summary: 'Reach both checkpoints and the finish within 240 seconds. Run out of time and the attempt is a timeout.',
+    summary: 'Reach both checkpoints and the finish within 418 seconds. Run out of time and the attempt is a timeout.',
     kind: 'race',
     format: 'checkpoint',
     areaLabel: 'West Edge',
@@ -263,7 +264,7 @@ const DIVISION_TWO_EVENTS: readonly CareerEventDefinition[] = [
   {
     id: 'career-tight-corners',
     title: 'Tight Corners',
-    summary: 'Both checkpoints and the finish within 210 seconds, with traffic on the road.',
+    summary: 'Both checkpoints and the finish within 430 seconds, with traffic on the road.',
     kind: 'race',
     format: 'checkpoint',
     areaLabel: 'Tight Corner Row',
@@ -272,6 +273,20 @@ const DIVISION_TWO_EVENTS: readonly CareerEventDefinition[] = [
     completion: 'finish',
     reputationReward: 25,
     prerequisites: [{ kind: 'event-completed', eventId: 'career-seam-run' }],
+    objective: null,
+  },
+  {
+    id: 'career-ridge-circuit',
+    title: 'Ridge Circuit',
+    summary: 'Two laps of the hillside ridge with traffic on the road, against a Syndicate racer.',
+    kind: 'race',
+    format: 'circuit',
+    areaLabel: 'Hillside Ridge',
+    raceEventId: 'career-ridge-race',
+    rivalId: null,
+    completion: 'finish',
+    reputationReward: 25,
+    prerequisites: [{ kind: 'event-completed', eventId: 'career-tight-corners' }],
     objective: null,
   },
   {
@@ -285,12 +300,190 @@ const DIVISION_TWO_EVENTS: readonly CareerEventDefinition[] = [
     rivalId: 'ren-adair',
     completion: 'win',
     reputationReward: 0,
-    prerequisites: [{ kind: 'event-completed', eventId: 'career-tight-corners' }],
+    prerequisites: [{ kind: 'event-completed', eventId: 'career-ridge-circuit' }],
     objective: null,
   },
 ];
 
-export const CAREER_EVENTS: readonly CareerEventDefinition[] = [...CAREER_EVENTS_BASE, ...DIVISION_ONE_EVENTS, ...DIVISION_TWO_EVENTS];
+/**
+ * Division 3 (Highway Collective). Karen runs the crew. The races are on the highway and in the countryside. The first
+ * opens after all seven Division 2 career events are complete, so a locked race is hidden (careerRaceVisible) until then.
+ */
+const DIVISION_THREE_EVENTS: readonly CareerEventDefinition[] = [
+  {
+    id: 'career-highway-run',
+    title: 'Highway Run',
+    summary: 'One run east along the Highway Collective road, across the loop seam, with traffic on the road.',
+    kind: 'race',
+    format: 'sprint',
+    areaLabel: 'Highway Collective Road',
+    raceEventId: 'career-highway-run-race',
+    rivalId: null,
+    completion: 'finish',
+    reputationReward: 30,
+    // Division 3 opens once all seven Division 2 career events are complete.
+    prerequisites: [
+      { kind: 'event-completed', eventId: 'career-warehouse-circuit' },
+      { kind: 'event-completed', eventId: 'career-seam-run' },
+      { kind: 'event-completed', eventId: 'career-tight-corners' },
+      { kind: 'event-completed', eventId: 'career-ridge-circuit' },
+      { kind: 'event-completed', eventId: 'rival-juno-challenge' },
+      { kind: 'event-completed', eventId: 'rival-kai-challenge' },
+      { kind: 'event-completed', eventId: 'rival-adair-challenge' },
+    ],
+    objective: null,
+  },
+  {
+    id: 'career-column-dash',
+    title: 'Column Four Dash',
+    summary: 'Up the highway column with one checkpoint, inside 392 seconds, with traffic on the road.',
+    kind: 'race',
+    format: 'checkpoint',
+    areaLabel: 'Column Four',
+    raceEventId: 'career-column-race',
+    rivalId: null,
+    completion: 'finish',
+    reputationReward: 35,
+    prerequisites: [{ kind: 'event-completed', eventId: 'career-highway-run' }],
+    objective: null,
+  },
+  {
+    id: 'career-overpass-run',
+    title: 'Overpass Run',
+    summary: 'Two checkpoints on the highway overpasses, then the finish, with traffic on the road.',
+    kind: 'race',
+    format: 'sprint',
+    areaLabel: 'Highway Overpasses',
+    raceEventId: 'career-overpass-race',
+    rivalId: null,
+    completion: 'finish',
+    reputationReward: 35,
+    prerequisites: [{ kind: 'event-completed', eventId: 'career-column-dash' }],
+    objective: null,
+  },
+  {
+    id: 'career-pond-laps',
+    title: 'Pond Laps',
+    summary: 'Two laps around the country pond, with one racer.',
+    kind: 'race',
+    format: 'circuit',
+    areaLabel: 'Pond Road',
+    raceEventId: 'career-pond-race',
+    rivalId: null,
+    completion: 'finish',
+    reputationReward: 40,
+    prerequisites: [{ kind: 'event-completed', eventId: 'career-overpass-run' }],
+    objective: null,
+  },
+  {
+    id: 'career-barn-run',
+    title: 'Barn Run',
+    summary: 'Two checkpoints past the barns and hay fields, with one racer.',
+    kind: 'race',
+    format: 'sprint',
+    areaLabel: 'Barn Fields',
+    raceEventId: 'career-barn-race',
+    rivalId: null,
+    completion: 'finish',
+    reputationReward: 35,
+    prerequisites: [{ kind: 'event-completed', eventId: 'career-pond-laps' }],
+    objective: null,
+  },
+  {
+    id: 'career-long-haul',
+    title: 'Long Haul',
+    summary: 'One long run across the countryside, with traffic on the road.',
+    kind: 'race',
+    format: 'sprint',
+    areaLabel: 'Highway South',
+    raceEventId: 'career-long-haul-race',
+    rivalId: null,
+    completion: 'finish',
+    reputationReward: 40,
+    prerequisites: [{ kind: 'event-completed', eventId: 'career-barn-run' }],
+    objective: null,
+  },
+  {
+    id: 'career-service-run',
+    title: 'Service Road Run',
+    summary: 'One run beside the highway on the service road, with traffic on the road.',
+    kind: 'race',
+    format: 'sprint',
+    areaLabel: 'Service Road',
+    raceEventId: 'career-service-race',
+    rivalId: null,
+    completion: 'finish',
+    reputationReward: 40,
+    prerequisites: [{ kind: 'event-completed', eventId: 'career-long-haul' }],
+    objective: null,
+  },
+];
+
+/** Division 1's new seventh race: a harbour run, after the warm-up. */
+const QUAY_RUN_EVENT: CareerEventDefinition = {
+  id: 'career-quay-run',
+  title: 'Quay Run',
+  summary: 'One run along the harbour quay, from the west edge to the east side. Finish to earn reputation.',
+  kind: 'race',
+  format: 'sprint',
+  areaLabel: 'Harbour Quay',
+  raceEventId: 'career-quay-race',
+  rivalId: null,
+  completion: 'finish',
+  reputationReward: 15,
+  prerequisites: [{ kind: 'event-completed', eventId: 'career-warmup' }],
+  objective: null,
+};
+
+/**
+ * Open races: playable at any time, even before the career starts. Credits only (no reputation), no prerequisites.
+ * They are listed in a division's openEventIds, so they never count toward that division's completion.
+ */
+const OPEN_EVENTS: readonly CareerEventDefinition[] = [
+  openRace('open-market-run', 'Market Street Run', 'One run along Market Street, with one racer.', 'sprint', 'Market Street', 'open-market-race'),
+  openRace('open-westgate-laps', 'Westgate Laps', 'Two laps of the Westgate blocks, with one racer.', 'circuit', 'Westgate Row', 'open-westgate-race'),
+  openRace('open-downtown-run', 'Downtown Dash', 'One run through downtown, with one racer.', 'sprint', 'Downtown', 'open-downtown-race'),
+  openRace('open-hill-run', 'Hillside Climb', 'One run up the hillside road, with traffic on the road.', 'sprint', 'Hillside Road', 'open-hill-race'),
+  openRace('open-syndicate-laps', 'Syndicate Laps', 'Two laps of the Syndicate blocks, with traffic on the road.', 'circuit', 'Syndicate Block', 'open-syndicate-race'),
+  openRace('open-ridge-dash', 'Ridge Dash', 'One run along the ridge road, with traffic on the road.', 'sprint', 'Ridge Road', 'open-ridge-dash-race'),
+  openRace('open-farm-run', 'Farm Road Run', 'One run along the farm roads, with one racer.', 'sprint', 'Farm Road', 'open-farm-race'),
+  openRace('open-country-laps', 'Country Laps', 'Two laps of the country loop, with one racer.', 'circuit', 'Country Loop', 'open-country-lap-race'),
+  openRace('open-long-road', 'Long Road', 'One long run across the countryside, with one racer.', 'sprint', 'Long Road', 'open-long-road-race'),
+];
+
+function openRace(
+  id: string,
+  title: string,
+  summary: string,
+  format: 'sprint' | 'circuit',
+  areaLabel: string,
+  raceEventId: string,
+): CareerEventDefinition {
+  return {
+    id,
+    title,
+    summary,
+    kind: 'race',
+    format,
+    areaLabel,
+    raceEventId,
+    rivalId: null,
+    completion: 'finish',
+    reputationReward: 0,
+    prerequisites: [],
+    objective: null,
+    anytime: true,
+  };
+}
+
+export const CAREER_EVENTS: readonly CareerEventDefinition[] = [
+  ...CAREER_EVENTS_BASE,
+  ...DIVISION_ONE_EVENTS,
+  QUAY_RUN_EVENT,
+  ...DIVISION_TWO_EVENTS,
+  ...DIVISION_THREE_EVENTS,
+  ...OPEN_EVENTS,
+];
 
 /** Championships (cups). Each is a fixed set of events scored by place. See ChampionshipDefinition. */
 export const CHAMPIONSHIPS: readonly ChampionshipDefinition[] = [
@@ -319,10 +512,19 @@ export const DIVISIONS: readonly DivisionDefinition[] = [
     id: 'division-1-street-origins',
     number: 1,
     name: 'Street Origins',
-    intro: 'Learn the city. Free roam, short sprints, a basic circuit, a timed run, and your first rival.',
+    intro: 'Learn the city. Short sprints, a basic circuit, a timed run, and your first two rivals.',
     status: 'open',
     requirementText: 'Open from the start of the career.',
-    eventIds: ['career-warmup', 'career-block-laps', 'career-checkpoint-run', 'career-clock-run', 'rival-mara-challenge'],
+    eventIds: [
+      'career-warmup',
+      'career-block-laps',
+      'career-checkpoint-run',
+      'career-clock-run',
+      'rival-mara-challenge',
+      'rival-teo-challenge',
+      'career-quay-run',
+    ],
+    openEventIds: ['open-market-run', 'open-westgate-laps', 'open-downtown-run'],
     championshipIds: ['street-origins-cup'],
     championRivalId: 'mara-quill',
     completionReward: { reputation: 50, credits: 500 },
@@ -333,25 +535,44 @@ export const DIVISIONS: readonly DivisionDefinition[] = [
     id: 'division-2-urban-syndicate',
     number: 2,
     name: 'Urban Syndicate',
-    intro: 'Technical city races, traffic on the route, tight corners, and rival crews.',
+    intro: 'Technical city races, traffic on the route, tight corners, the hillside, and rival crews.',
     status: 'open',
     requirementText: 'Opens after Division 1: beat Mara Quill and reach 120 reputation.',
-    eventIds: ['career-warehouse-circuit', 'career-seam-run', 'career-tight-corners', 'rival-adair-challenge'],
+    eventIds: [
+      'career-warehouse-circuit',
+      'career-seam-run',
+      'career-tight-corners',
+      'career-ridge-circuit',
+      'rival-juno-challenge',
+      'rival-kai-challenge',
+      'rival-adair-challenge',
+    ],
+    openEventIds: ['open-hill-run', 'open-syndicate-laps', 'open-ridge-dash'],
     championshipIds: ['syndicate-cup'],
     championRivalId: 'ren-adair',
     completionReward: { reputation: 80, credits: 900 },
+    lead: "Ren Adair leaves a single word on your windscreen: 'Highway.' The Syndicate is done with the city. Division 3: Highway Collective is next.",
   },
   {
     id: 'division-3-highway-collective',
     number: 3,
     name: 'Highway Collective',
-    intro: 'High-speed sprints, highway routes, longer events, and stronger opponents.',
-    status: 'planned',
-    requirementText: 'Not in this build. Its requirement is set when its events are built.',
-    eventIds: [],
+    intro: 'Karen runs the Highway Collective. High-speed highway runs, overpasses, the pond and barns, traffic on the road, and the loop seam.',
+    status: 'open',
+    requirementText: 'Opens when all seven Division 2 races are complete.',
+    eventIds: [
+      'career-highway-run',
+      'career-column-dash',
+      'career-overpass-run',
+      'career-pond-laps',
+      'career-barn-run',
+      'career-long-haul',
+      'career-service-run',
+    ],
+    openEventIds: ['open-farm-run', 'open-country-laps', 'open-long-road'],
     championshipIds: [],
     championRivalId: null,
-    completionReward: { reputation: 0, credits: 0 },
+    completionReward: { reputation: 120, credits: 1200 },
   },
   {
     id: 'division-4-apex-circle',
@@ -621,6 +842,29 @@ export function validateCareerCatalogue(
       issues.push(`division "${division.id}" reward must be whole numbers, zero or more`);
     }
   });
+  // Open races: an anytime event is listed in exactly one division's openEventIds, takes no prerequisites and pays no
+  // reputation, and is never in a division's required events. A listed open event must be anytime.
+  const openOwner = new Map<string, string>();
+  for (const division of divisions) {
+    for (const eventId of division.openEventIds ?? []) {
+      const event = data.events.find((candidate) => candidate.id === eventId);
+      if (!event) issues.push(`division "${division.id}" names unknown open event "${eventId}"`);
+      else if (event.anytime !== true) issues.push(`division "${division.id}" lists "${eventId}" as open but it is not anytime`);
+      const previous = openOwner.get(eventId);
+      if (previous !== undefined) issues.push(`open event "${eventId}" is in two divisions: "${previous}" and "${division.id}"`);
+      openOwner.set(eventId, division.id);
+      if (division.eventIds.includes(eventId)) issues.push(`open event "${eventId}" is also a required event of "${division.id}"`);
+    }
+  }
+  for (const event of data.events) {
+    if (event.anytime === true) {
+      if (!openOwner.has(event.id)) issues.push(`anytime event "${event.id}" is not listed in any division's openEventIds`);
+      if (event.prerequisites.length > 0) issues.push(`open event "${event.id}" must not have prerequisites`);
+      if (event.reputationReward !== 0) issues.push(`open event "${event.id}" must pay no reputation`);
+      if (event.kind !== 'race') issues.push(`open event "${event.id}" must be a race`);
+    }
+  }
+
   const divisionOwner = new Map<string, string>();
   for (const division of divisions) {
     for (const eventId of division.eventIds) {

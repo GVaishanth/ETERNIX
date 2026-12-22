@@ -27,11 +27,11 @@ Nothing is deployed by the cleanup itself. Deployment happens only when the chan
 
 1. Checks out the repository.
 2. Sets up Node 22 with the npm cache.
-3. Runs `npm ci` and `npm run check` (typecheck, lint, tests, and the production build). A failing check stops the deploy.
+3. Runs `npm ci` and `npm run build`.
 4. Uploads `dist/` as the Pages artifact.
 5. Deploys the artifact.
 
-The deploy job runs only after the build job passes, so a failing test or lint error blocks publishing.
+The workflow does **not** run the tests. Run `npm run check` before you push.
 
 ## Routes and direct links
 
@@ -43,10 +43,11 @@ direct links and page refreshes work without any rewrite rules. The front page's
 These are decisions for the repository owner.
 
 - **Social preview:** under **Settings > General > Social preview**, upload `docs/assets/social-preview.png` (1280 by 640).
-- **Canonical URL and Open Graph image:** set in `index.html` and `play.html` for the production URL
-  `https://gvaishanth.github.io/ETERNIX/`. The image is `public/social-preview.png`, served from the same site.
-- **Search indexing:** both `index.html` (the front page) and `play.html` (the game) are `index, follow`. Their canonical
-  URLs are set. Change both together if that changes.
+- **Canonical URL and Open Graph image:** these need the absolute production URL, which is not known in the repository.
+  Add `<link rel="canonical">` and `og:image` to `index.html` and `play.html` once the URL is set. Social platforms do not
+  accept a relative `og:image`.
+- **Search indexing:** `index.html` is marked `noindex` (the front page is not indexed yet). `play.html` is marked
+  `index, follow`. Decide whether both pages should be indexed, then make the two tags agree.
 - **Repository description and topics:** see the README for suggested values.
 
 ## Checking a deployment

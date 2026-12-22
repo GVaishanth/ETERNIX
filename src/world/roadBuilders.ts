@@ -1,6 +1,12 @@
 import { forwardFromYaw } from '../core/coordinates';
 import type { Vec3 } from '../core/types';
-import { ROAD_NETWORK_CONFIG, NETWORK_BOUNDARY_HALF_WIDTH_METERS, NETWORK_LANE_COUNT } from '../config/roadConfig';
+import {
+  HIGHWAY_BOUNDARY_HALF_WIDTH_METERS,
+  HIGHWAY_LANE_COUNT,
+  ROAD_NETWORK_CONFIG,
+  NETWORK_BOUNDARY_HALF_WIDTH_METERS,
+  NETWORK_LANE_COUNT,
+} from '../config/roadConfig';
 import { arcCenterline, straightCenterline, type Pose } from './roadGeometry';
 import type { BoundaryKind, CenterlineSample, RoadPort, RoadSegment, RoadType, SurfaceType } from './roadTypes';
 
@@ -28,12 +34,27 @@ export const NETWORK_PROFILE: RoadProfile = {
   maxSampleSpacingMeters: ROAD_NETWORK_CONFIG.maxSampleSpacingMeters,
 };
 
+/** The highway: three lanes each way, the same lane width and shoulder as the network. */
+export const HIGHWAY_PROFILE: RoadProfile = {
+  laneCount: HIGHWAY_LANE_COUNT,
+  laneWidthMeters: ROAD_NETWORK_CONFIG.laneWidthMeters,
+  shoulderWidthMeters: ROAD_NETWORK_CONFIG.shoulderWidthMeters,
+  roadWidthMeters: HIGHWAY_LANE_COUNT * ROAD_NETWORK_CONFIG.laneWidthMeters,
+  boundaryHalfWidthMeters: HIGHWAY_BOUNDARY_HALF_WIDTH_METERS,
+  maxSampleSpacingMeters: ROAD_NETWORK_CONFIG.maxSampleSpacingMeters,
+};
+
 export interface StraightOptions {
   id: string;
   roadType: RoadType;
   start: Pose;
   /** Height at the far end, metres. The road rises or falls evenly from start.position.y. Default: level. */
   endHeightMeters?: number;
+  /**
+   * Height along the street, metres, at distance s from the start. When set it replaces the straight rise from start to end.
+   * It must give the start's height at s = 0.
+   */
+  heightAlong?: (distanceMeters: number) => number;
   lengthMeters: number;
   speedLimitMps: number;
   startTerminal?: boolean;
@@ -60,7 +81,13 @@ export const ALL_JUNCTION_ARMS: readonly JunctionArm[] = ['north', 'east', 'sout
 export interface JunctionOptions {
   id: string;
   centre: Vec3;
+  /** The pad's profile. Its boundary half-width sets the pad size and where every arm's port sits. */
   profile?: RoadProfile;
+  /**
+   * The profile of the road on each arm. A port's width is its road's width, so a highway arm and a city arm can share a pad.
+   * Default: every arm has the pad's profile.
+   */
+  armProfiles?: Partial<Record<JunctionArm, RoadProfile>>;
   /** Arms that connect to a road. Defaults to all four. Missing sides become barriers (see roadMeshData). */
   arms?: readonly JunctionArm[];
 }
@@ -96,8 +123,11 @@ function riseAlong(line: CenterlineSample, y0: number, y1: number): CenterlineSa
 export function buildStraight(options: StraightOptions): RoadSegment {
   const profile = options.profile ?? NETWORK_PROFILE;
   const y0 = options.start.position.y;
-  const y1 = options.endHeightMeters ?? y0;
-  const centerline = riseAlong(straightCenterline(options.start, options.lengthMeters, profile.maxSampleSpacingMeters), y0, y1);
+  const y1 = options.heightAlong ? options.heightAlong(options.lengthMeters) : (options.endHeightMeters ?? y0);
+  const flat = straightCenterline(options.start, options.lengthMeters, profile.maxSampleSpacingMeters);
+  const centerline = options.heightAlong
+    ? { ...flat, points: flat.points.map((point, k) => ({ ...point, y: options.heightAlong?.(flat.s[k] ?? 0) ?? point.y })) }
+    : riseAlong(flat, y0, y1);
   const last = centerline.points[centerline.points.length - 1];
   const endHeading = headingOfEndPoint(centerline.headings);
   const forward = forwardFromYaw(options.start.heading);
@@ -201,11 +231,12 @@ export function buildJunction(options: JunctionOptions): RoadSegment {
   const arms = new Set<JunctionArm>(options.arms ?? ALL_JUNCTION_ARMS);
   // A junction pad is flat at the centre's height. Every arm meets it at that height.
   const y = c.y;
+  const armWidth = (arm: JunctionArm): number => (options.armProfiles?.[arm] ?? profile).roadWidthMeters;
   const allPorts: RoadPort[] = [
-    { id: 'north', position: { x: c.x, y, z: c.z + h }, outward: { x: 0, y: 0, z: 1 }, widthMeters: profile.roadWidthMeters, elevationMeters: y, terminal: false },
-    { id: 'east', position: { x: c.x + h, y, z: c.z }, outward: { x: 1, y: 0, z: 0 }, widthMeters: profile.roadWidthMeters, elevationMeters: y, terminal: false },
-    { id: 'south', position: { x: c.x, y, z: c.z - h }, outward: { x: 0, y: 0, z: -1 }, widthMeters: profile.roadWidthMeters, elevationMeters: y, terminal: false },
-    { id: 'west', position: { x: c.x - h, y, z: c.z }, outward: { x: -1, y: 0, z: 0 }, widthMeters: profile.roadWidthMeters, elevationMeters: y, terminal: false },
+    { id: 'north', position: { x: c.x, y, z: c.z + h }, outward: { x: 0, y: 0, z: 1 }, widthMeters: armWidth('north'), elevationMeters: y, terminal: false },
+    { id: 'east', position: { x: c.x + h, y, z: c.z }, outward: { x: 1, y: 0, z: 0 }, widthMeters: armWidth('east'), elevationMeters: y, terminal: false },
+    { id: 'south', position: { x: c.x, y, z: c.z - h }, outward: { x: 0, y: 0, z: -1 }, widthMeters: armWidth('south'), elevationMeters: y, terminal: false },
+    { id: 'west', position: { x: c.x - h, y, z: c.z }, outward: { x: -1, y: 0, z: 0 }, widthMeters: armWidth('west'), elevationMeters: y, terminal: false },
   ];
   const ports = allPorts.filter((port) => arms.has(port.id as JunctionArm));
   if (ports.length < 2) throw new Error(`Junction ${options.id} needs at least two arms, has ${ports.length}.`);

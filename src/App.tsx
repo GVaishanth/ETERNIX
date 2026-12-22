@@ -1,5 +1,5 @@
 import { Canvas } from '@react-three/fiber';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { CHASE_CAMERA_CONFIG } from './config/cameraConfig';
 import { activeSpecs } from './garage/activeVehicle';
 import { garageService } from './garage/garageService';
@@ -10,12 +10,16 @@ import { devStartOverride } from './world/devStart';
 import { createTrafficRuntime, isTrafficEnabled, playerFootprintFromConfig } from './traffic/trafficRuntime';
 import { OpponentSystem } from './ai/aiOpponents';
 import { InputController } from './input/inputController';
+import { ActionRepeatGuard } from './input/touch/touchControlState';
+import { TOUCH_CONFIG } from './config/touchConfig';
+import type { GameAction } from './input/keyBindings';
+import { TouchControls } from './ui/touch/TouchControls';
 import { RenderLayer } from './render/RenderLayer';
 import { Hud } from './ui/Hud';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { RaceHud } from './ui/RaceHud';
 import { RaceController } from './race/raceController';
-import { LOOP_RACE_EVENTS, RACE_EVENTS } from './race/raceEvents';
+import { CIRCUIT_TRACK_LAP, LOOP_RACE_EVENTS, RACE_EVENTS } from './race/raceEvents';
 import { CAREER_RACE_EVENTS, CAREER_RACE_IDS } from './career/careerRaces';
 import { CAREER_SESSION_ID, careerService } from './career/careerService';
 import { careerRaceBlock, careerRaceVisible } from './career/careerModel';
@@ -25,6 +29,7 @@ import { PresentationStatus } from './ui/PresentationStatus';
 import { useQualityStore } from './state/qualityStore';
 import { QUALITY_PRESETS } from './config/qualityConfig';
 import { installRaceDebug } from './race/raceDebug';
+import { qaRaceEvents, qaSpawnOverride } from './race/qaRaceFixture';
 import { Minimap } from './ui/Minimap';
 import { PursuitController } from './pursuit/pursuitController';
 import { PursuitHud } from './ui/PursuitHud';
@@ -34,7 +39,14 @@ import { usePursuitStore } from './state/pursuitStore';
 import { installPursuitDebug } from './pursuit/pursuitDebug';
 import { disposeAudioSession, getAudioSession } from './audio/audioSession';
 import { roadElevationFor } from './world/roadElevation';
+import { hillsideGroundFor } from './world/hillsideGround';
 import { setSurfaceWetnessSource } from './simulation/surfaceModel';
+import { FINITE_WORLD_WRAP_PERIOD_METERS, TollGates } from './simulation/tollGates';
+import { cityLaunchGate } from './world/city/launchRest';
+import { tollGateLayouts } from './world/city/tollGate';
+import { levelCrossingLayout } from './world/city/roadsideLayout';
+import { RailCrossing } from './simulation/railCrossing';
+import { buildSignalJunctions, SignalRuntime } from './traffic/trafficSignals';
 import { WEATHER_PRESETS } from './config/environmentConfig';
 import { useEnvironmentStore } from './state/environmentStore';
 
@@ -58,6 +70,12 @@ export function App({ onLeave }: { readonly onLeave?: () => void } = {}) {
     const startConfig = activeSpecs(garageService.getState()).config;
     const footprint = playerFootprintFromConfig(startConfig);
     const traffic = trafficOn ? createTrafficRuntime(network, lanes, world.boundary, world.trafficScenario, footprint, world.ambient) : null;
+    // Toll gate on the mountain road above the tunnel (city worlds with a deck). A finite world has no period, so the
+    // gate check uses a period too large to wrap any car in the world.
+    // The underground roads (the tunnel and its pads). The car is indoors on any of them.
+    const undergroundIds = network ? new Set(network.segments.filter((segment) => segment.underground).map((segment) => segment.id)) : null;
+    const tollGates =
+      world.city && network ? new TollGates(tollGateLayouts(network), network.periodMeters ?? FINITE_WORLD_WRAP_PERIOD_METERS) : null;
     // Opponents are AI traffic-class cars, so ?traffic=off turns them off as well.
     const opponents = trafficOn && lanes && world.opponents.length > 0 ? new OpponentSystem(lanes, world.boundary, world.opponents) : null;
     // Police run on the loop too (Stage D). Pursuit uses the same lane graph and wrap rules as traffic.
@@ -83,32 +101,63 @@ export function App({ onLeave }: { readonly onLeave?: () => void } = {}) {
     // Recovery returns the car to the nearest driving lane. The DEV reset pose is used only by the DEV reset action.
     const simulation = new GameSimulation(startConfig, {
       // DEV only. The check is here, not only inside devStartOverride, so the production build drops the parser.
-      spawn: (import.meta.env.DEV ? devStartOverride(window.location.search, world, true) : null) ?? world.spawn,
+      // DEV only (Stage 31): ?qaRace=1&qaSpawn=lane,station starts the car on a street lane, before play. Not a mid-run move.
+      spawn: (import.meta.env.DEV ? devStartOverride(window.location.search, world, true) : null) ?? (import.meta.env.DEV ? qaSpawnOverride(window.location.search, world.lanes) : null) ?? world.spawn,
       boundary: world.boundary,
       traffic,
       opponents,
       recoveryLanes: lanes ? lanes.lanes : null,
       // Road height and grade for the car. Null when the world has no lanes.
-      elevation: lanes ? roadElevationFor(lanes) : null,
+      elevation: world.heightLanes ? roadElevationFor(world.heightLanes) : null,
+      // Terrain under a flight (city worlds): the mountain is ground, so a car cannot fall through it.
+      terrain: world.city && network ? hillsideGroundFor(network) : null,
       devReset: world.devReset,
       pursuit,
+      tollGates,
+      // The level crossing on the highway (city worlds only).
+      railCrossing: world.city ? new RailCrossing(levelCrossingLayout()) : null,
+      // Traffic signals at the main junctions, with a parked police car at each (city worlds with traffic).
+      trafficSignals: trafficOn && lanes ? new SignalRuntime(buildSignalJunctions(lanes), network?.periodMeters ?? null) : null,
+      undergroundSegmentIds: network ? undergroundIds : null,
+      // Ramp into the tunnel (city worlds): a flight that would hit the arch is refused, and the car goes back to the ramp.
+      launchGate: world.city && network ? cityLaunchGate() : null,
     });
     return { simulation, pursuit };
   });
   const [input] = useState(() => new InputController());
+  // UI buttons (HUD, garage, career, race) queue their actions through this. On a touch device a second press of the same
+  // action within a short window is ignored, so a double tap cannot pause and resume in one gesture. Keys and the mouse
+  // are not guarded: their path is unchanged.
+  const [repeatGuard] = useState(() => new ActionRepeatGuard(TOUCH_CONFIG.actionRepeatGuardMs));
+  const queueUi = useCallback(
+    (action: GameAction) => {
+      if (window.matchMedia('(pointer: coarse)').matches && !repeatGuard.accept(action, performance.now())) return;
+      input.queueAction(action);
+    },
+    [input, repeatGuard],
+  );
   // Races run on the city and on the looping world, on their lane graphs. The controller is the only link between races and the simulation.
   // A race never starts while a pursuit is on: the entry gate refuses with a reason, which the race HUD shows.
   // A race reward is credited to the garage balance once per attempt (the race's ledger de-duplicates it). Part 8.
   // Career races (Part 9) are listed with the free-roam races. They are career events only by their ids: a career race's
   // credits are paid in the same commit as its career progress (careerService), not here, so they are never paid twice.
   const [race] = useState(() =>
-    world.city && world.lanes
+    world.lanes && (world.city || world.id === 'circuit')
       ? new RaceController(
           simulation,
           world.lanes,
           world.boundary,
+          // The city and the loop race their own events. The test circuit races its own loop (its lanes are its own).
           // The seam sprint is listed only on the looping world (Stage D). Career races are unchanged.
-          [...RACE_EVENTS, ...CAREER_RACE_EVENTS, ...(world.periodMeters !== null ? LOOP_RACE_EVENTS : [])],
+          world.city
+            ? [
+                ...RACE_EVENTS,
+                ...CAREER_RACE_EVENTS,
+                ...(world.periodMeters !== null ? LOOP_RACE_EVENTS : []),
+                // DEV only, behind `?qaRace=1`: the Stage 30 QA routes. Production builds add none.
+                ...(import.meta.env.DEV ? qaRaceEvents(window.location.search) : []),
+              ]
+            : [CIRCUIT_TRACK_LAP],
           (eventId) => {
             if (pursuit && pursuit.session.currentState !== 'INACTIVE') return 'Lose the police before starting a race.';
             // A career race is refused with its reason while it is locked. A free-roam race is never blocked here.
@@ -185,32 +234,66 @@ export function App({ onLeave }: { readonly onLeave?: () => void } = {}) {
     return installPursuitDebug(window, pursuit, simulation, world.lanes);
   }, [pursuit, simulation, world]);
 
+  // DEV only: places the player's car, for browser checks of a spot on the map (the tunnel, say). Not in the production build.
+  useEffect(() => {
+    const debug = import.meta.env.DEV ? window.__STREET_RACER_DEBUG__ : undefined;
+    if (!debug) return;
+    debug.vehicle = { place: (position, yawRadians, speedMps) => simulation.placeVehicle(position, yawRadians, speedMps) };
+    debug.tollGates = () => simulation.tollGateStates();
+    debug.railCrossing = () => simulation.railCrossingState();
+    debug.signalViolations = () => simulation.signalViolations();
+    debug.signalLight = (junctionId, axis) => simulation.signalLight(junctionId, axis);
+    debug.carPosition = () => ({ x: simulation.state.position.x, y: simulation.state.position.y, z: simulation.state.position.z, speed: simulation.state.speed });
+    debug.jumpState = () => ({ progress: simulation.jumpProgress(), scale: simulation.jumpTimeScale(), jumping: simulation.isJumping() });
+    debug.renderCarPosition = () => {
+      const pose = simulation.getRenderState().position;
+      return { x: pose.x, y: pose.y, z: pose.z };
+    };
+    debug.aiCars = () => simulation.debugAiCars();
+    debug.aiOffender = () => simulation.debugAiOffender();
+    return () => {
+      delete debug.vehicle;
+      delete debug.tollGates;
+      delete debug.railCrossing;
+      delete debug.signalViolations;
+      delete debug.signalLight;
+      delete debug.carPosition;
+      delete debug.renderCarPosition;
+      delete debug.aiCars;
+      delete debug.aiOffender;
+    };
+  }, [simulation]);
+
   return (
     <>
-      <Canvas
-        dpr={[1, quality.maxPixelRatio]}
-        gl={{ antialias: true }}
-        camera={{
-          fov: CHASE_CAMERA_CONFIG.fovBaseDegrees,
-          near: CHASE_CAMERA_CONFIG.nearMeters,
-          far: CHASE_CAMERA_CONFIG.farMeters,
-          position: [0, CHASE_CAMERA_CONFIG.heightMeters, 8],
-        }}
-      >
-        <RenderLayer simulation={simulation} input={input} world={world} race={race} pursuit={pursuit} />
-      </Canvas>
-      <Hud onAction={(action) => input.queueAction(action)} onLeave={onLeave} />
+      {/* The stage keeps every touch on the game from scrolling, zooming, or selecting the page (see styles.css). */}
+      <div className="game-stage">
+        <Canvas
+          dpr={[1, quality.maxPixelRatio]}
+          gl={{ antialias: true, stencil: true }}
+          camera={{
+            fov: CHASE_CAMERA_CONFIG.fovBaseDegrees,
+            near: CHASE_CAMERA_CONFIG.nearMeters,
+            far: CHASE_CAMERA_CONFIG.farMeters,
+            position: [0, CHASE_CAMERA_CONFIG.heightMeters, 8],
+          }}
+        >
+          <RenderLayer simulation={simulation} input={input} world={world} race={race} pursuit={pursuit} />
+        </Canvas>
+      </div>
+      <Hud onAction={queueUi} onLeave={onLeave} />
+      <TouchControls input={input} />
       <CareerPrompt />
-      {race ? <RaceHud onAction={(action) => input.queueAction(action)} /> : null}
+      {race ? <RaceHud onAction={queueUi} /> : null}
       {pursuit ? <PursuitHud /> : null}
       <GarageLauncher
         simulation={simulation}
         race={race}
         pursuit={pursuit}
         world={world}
-        onAction={(action) => input.queueAction(action)}
+        onAction={queueUi}
       />
-      {race ? <CareerLauncher simulation={simulation} race={race} pursuit={pursuit} onAction={(action) => input.queueAction(action)} /> : null}
+      {race ? <CareerLauncher simulation={simulation} race={race} pursuit={pursuit} onAction={queueUi} /> : null}
       {world.city && world.network ? <Minimap network={world.network} /> : null}
       <PresentationStatus />
       <ConfirmDialog />

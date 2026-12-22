@@ -124,12 +124,13 @@ function checkpointRace(): RaceEventDefinition {
     ...LAYOUT.LAYOUT_CHECKPOINT_WEST,
     id: 'career-checkpoint-race',
     name: 'Checkpoint Run',
-    summary: 'Both checkpoints and the finish within 240 seconds, with one racer on the route.',
+    summary: 'Both checkpoints and the finish within 418 seconds, with one racer on the route.',
     difficulty: 2,
     opponentCount: RACE_MIN_OPPONENTS,
     opponents: [{ name: 'Market Racer', typeId: 'sedan' }],
     opponentTopSpeedMps: 23,
-    timeLimitSeconds: 240,
+    // 14.2 m/s over the 5.93 km route.
+    timeLimitSeconds: 418,
     rewardCredits: 250,
     marker: routeMarker(LAYOUT.LAYOUT_CHECKPOINT_WEST),
   };
@@ -194,17 +195,290 @@ function tightCornersRace(): RaceEventDefinition {
     ...LAYOUT.LAYOUT_TIGHT_CORNERS,
     id: 'career-tight-race',
     name: 'Tight Corners',
-    summary: 'Both checkpoints and the finish within 210 seconds, with traffic on the road.',
+    summary: 'Both checkpoints and the finish within 430 seconds, with traffic on the road.',
     difficulty: 3,
     opponentCount: RACE_MIN_OPPONENTS,
     opponents: [{ name: 'Corner Racer', typeId: 'sedan' }],
     opponentTopSpeedMps: 29,
-    timeLimitSeconds: 210,
+    // 14.2 m/s over the 6.11 km route.
+    timeLimitSeconds: 430,
     rewardCredits: 350,
     marker: routeMarker(LAYOUT.LAYOUT_TIGHT_CORNERS),
     trafficOnRoute: true,
   };
 }
+
+/** Ridge Circuit (Division 2): two laps of the hillside block with traffic, and a harder Syndicate racer. */
+function ridgeCircuitRace(): RaceEventDefinition {
+  return {
+    ...LAYOUT.LAYOUT_RIDGE_CIRCUIT,
+    id: 'career-ridge-race',
+    name: 'Ridge Circuit',
+    summary: 'Two laps of the hillside ridge with traffic on the road and one Syndicate racer.',
+    difficulty: 3,
+    opponentCount: RACE_MIN_OPPONENTS,
+    opponents: [{ name: 'Syndicate Racer', typeId: 'sedan' }],
+    opponentTopSpeedMps: 29,
+    rewardCredits: 350,
+    marker: routeMarker(LAYOUT.LAYOUT_RIDGE_CIRCUIT),
+    trafficOnRoute: true,
+  };
+}
+
+/** Division 3 (Highway Collective): a highway sprint across the loop seam, with traffic. */
+function highwayRunRace(): RaceEventDefinition {
+  return {
+    ...LAYOUT.LAYOUT_HIGHWAY_RUN,
+    id: 'career-highway-run-race',
+    name: 'Highway Run',
+    summary: 'One run east along the Highway Collective road, through the toll gate and across the loop seam, with traffic on the road.',
+    difficulty: 3,
+    opponentCount: RACE_MIN_OPPONENTS,
+    opponents: [{ name: 'Crew Courier', typeId: 'sedan' }],
+    // Pace is capped at 30 m/s: the grid multiplier (2.5) and the place factor (up to 1.08) keep the fastest car at or
+    // under the 300 km/h envelope (83.33 m/s).
+    opponentTopSpeedMps: 30,
+    rewardCredits: 400,
+    marker: routeMarker(LAYOUT.LAYOUT_HIGHWAY_RUN),
+    trafficOnRoute: true,
+  };
+}
+
+/** Division 3: a timed dash up the highway column, with one checkpoint and traffic on the road. */
+function columnDashRace(): RaceEventDefinition {
+  return {
+    ...LAYOUT.LAYOUT_COLUMN_DASH,
+    id: 'career-column-race',
+    name: 'Column Four Dash',
+    summary: 'Up the highway column with one checkpoint, inside 392 seconds, with traffic on the road.',
+    difficulty: 3,
+    opponentCount: RACE_MIN_OPPONENTS,
+    opponents: [{ name: 'Crew Runner', typeId: 'compact' }],
+    opponentTopSpeedMps: 29,
+    // 14.2 m/s over the 5.57 km route.
+    timeLimitSeconds: 392,
+    rewardCredits: 450,
+    marker: routeMarker(LAYOUT.LAYOUT_COLUMN_DASH),
+    trafficOnRoute: true,
+  };
+}
+
+/**
+ * A race built from a route layout and its own tuning. Used for the races added in the 7-races-per-division build. Each
+ * has its own marker (routeMarker), so no two career or free-roam events share a beacon.
+ */
+interface RaceSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly summary: string;
+  readonly layout: RouteLayout;
+  readonly difficulty: 1 | 2 | 3;
+  readonly opponentName: string;
+  readonly opponentType: TrafficTypeId;
+  readonly opponentTopSpeedMps: number;
+  readonly rewardCredits: number;
+  readonly trafficOnRoute?: boolean;
+  readonly timeLimitSeconds?: number;
+}
+
+function raceFrom(spec: RaceSpec): RaceEventDefinition {
+  return {
+    ...spec.layout,
+    id: spec.id,
+    name: spec.name,
+    summary: spec.summary,
+    difficulty: spec.difficulty,
+    opponentCount: RACE_MIN_OPPONENTS,
+    opponents: [{ name: spec.opponentName, typeId: spec.opponentType }],
+    opponentTopSpeedMps: spec.opponentTopSpeedMps,
+    rewardCredits: spec.rewardCredits,
+    marker: routeMarker(spec.layout),
+    ...(spec.timeLimitSeconds !== undefined ? { timeLimitSeconds: spec.timeLimitSeconds } : {}),
+    ...(spec.trafficOnRoute ? { trafficOnRoute: true } : {}),
+  };
+}
+
+/** Division 1: the new seventh race, a harbour run. */
+const QUAY_RUN: RaceSpec = {
+  id: 'career-quay-race',
+  name: 'Quay Run',
+  summary: 'One run along the harbour quay, from the west edge to the east side, with one racer.',
+  layout: LAYOUT.LAYOUT_QUAY_RUN,
+  difficulty: 1,
+  opponentName: 'Quay Racer',
+  opponentType: 'compact',
+  opponentTopSpeedMps: 23,
+  rewardCredits: 200,
+};
+
+/** Division 3 (Highway Collective): the five races added in this build. Countryside, with traffic where noted. */
+const OVERPASS_RUN: RaceSpec = {
+  id: 'career-overpass-race',
+  name: 'Overpass Run',
+  summary: 'Two checkpoints on the highway overpasses, then the finish, with traffic on the road.',
+  layout: LAYOUT.LAYOUT_OVERPASS_RUN,
+  difficulty: 3,
+  opponentName: 'Overpass Courier',
+  opponentType: 'sedan',
+  opponentTopSpeedMps: 28,
+  rewardCredits: 350,
+  trafficOnRoute: true,
+};
+const POND_LAPS: RaceSpec = {
+  id: 'career-pond-race',
+  name: 'Pond Laps',
+  summary: 'Two laps around the country pond, with one racer.',
+  layout: LAYOUT.LAYOUT_POND_LAPS,
+  difficulty: 2,
+  opponentName: 'Pond Racer',
+  opponentType: 'sedan',
+  opponentTopSpeedMps: 26,
+  rewardCredits: 350,
+};
+const BARN_RUN: RaceSpec = {
+  id: 'career-barn-race',
+  name: 'Barn Run',
+  summary: 'Two checkpoints past the barns and hay fields, with one racer.',
+  layout: LAYOUT.LAYOUT_BARN_RUN,
+  difficulty: 2,
+  opponentName: 'Barn Racer',
+  opponentType: 'compact',
+  opponentTopSpeedMps: 25,
+  rewardCredits: 300,
+};
+const LONG_HAUL: RaceSpec = {
+  id: 'career-long-haul-race',
+  name: 'Long Haul',
+  summary: 'One long run across the countryside, with traffic on the road.',
+  layout: LAYOUT.LAYOUT_LONG_HAUL,
+  difficulty: 3,
+  opponentName: 'Haul Racer',
+  opponentType: 'sedan',
+  opponentTopSpeedMps: 29,
+  rewardCredits: 400,
+  trafficOnRoute: true,
+};
+const SERVICE_ROAD_RUN: RaceSpec = {
+  id: 'career-service-race',
+  name: 'Service Road Run',
+  summary: 'One run beside the highway on the service road, with traffic on the road.',
+  layout: LAYOUT.LAYOUT_SERVICE_ROAD,
+  difficulty: 3,
+  opponentName: 'Service Racer',
+  opponentType: 'compact',
+  opponentTopSpeedMps: 28,
+  rewardCredits: 400,
+  trafficOnRoute: true,
+};
+
+/**
+ * Open races: playable at any time, credits only (see CareerEventDefinition.anytime). Each is in its division's
+ * openEventIds. They use the city's other streets, so no open race shares a street with a career race.
+ */
+const OPEN_RACES: readonly RaceSpec[] = [
+  {
+    id: 'open-market-race',
+    name: 'Market Street Run',
+    summary: 'One run along Market Street, with one racer.',
+    layout: LAYOUT.LAYOUT_OPEN_MARKET,
+    difficulty: 1,
+    opponentName: 'Market Racer',
+    opponentType: 'compact',
+    opponentTopSpeedMps: 22,
+    rewardCredits: 250,
+  },
+  {
+    id: 'open-westgate-race',
+    name: 'Westgate Laps',
+    summary: 'Two laps of the Westgate blocks, with one racer.',
+    layout: LAYOUT.LAYOUT_OPEN_WESTGATE,
+    difficulty: 1,
+    opponentName: 'Westgate Racer',
+    opponentType: 'sedan',
+    opponentTopSpeedMps: 22,
+    rewardCredits: 300,
+  },
+  {
+    id: 'open-downtown-race',
+    name: 'Downtown Dash',
+    summary: 'One run through downtown, with one racer.',
+    layout: LAYOUT.LAYOUT_OPEN_DOWNTOWN,
+    difficulty: 2,
+    opponentName: 'Downtown Racer',
+    opponentType: 'sedan',
+    opponentTopSpeedMps: 25,
+    rewardCredits: 300,
+  },
+  {
+    id: 'open-hill-race',
+    name: 'Hillside Climb',
+    summary: 'One run up the hillside road, with traffic on the road.',
+    layout: LAYOUT.LAYOUT_OPEN_HILL,
+    difficulty: 3,
+    opponentName: 'Hill Racer',
+    opponentType: 'sedan',
+    opponentTopSpeedMps: 28,
+    rewardCredits: 400,
+    trafficOnRoute: true,
+  },
+  {
+    id: 'open-syndicate-race',
+    name: 'Syndicate Laps',
+    summary: 'Two laps of the Syndicate blocks, with traffic on the road.',
+    layout: LAYOUT.LAYOUT_OPEN_SYNDICATE,
+    difficulty: 3,
+    opponentName: 'Syndicate Racer',
+    opponentType: 'sedan',
+    opponentTopSpeedMps: 28,
+    rewardCredits: 400,
+    trafficOnRoute: true,
+  },
+  {
+    id: 'open-ridge-dash-race',
+    name: 'Ridge Dash',
+    summary: 'One run along the ridge road, with traffic on the road.',
+    layout: LAYOUT.LAYOUT_OPEN_RIDGE_DASH,
+    difficulty: 3,
+    opponentName: 'Ridge Racer',
+    opponentType: 'compact',
+    opponentTopSpeedMps: 28,
+    rewardCredits: 400,
+    trafficOnRoute: true,
+  },
+  {
+    id: 'open-farm-race',
+    name: 'Farm Road Run',
+    summary: 'One run along the farm roads, with one racer.',
+    layout: LAYOUT.LAYOUT_OPEN_FARM,
+    difficulty: 1,
+    opponentName: 'Farm Racer',
+    opponentType: 'compact',
+    opponentTopSpeedMps: 22,
+    rewardCredits: 250,
+  },
+  {
+    id: 'open-country-lap-race',
+    name: 'Country Laps',
+    summary: 'Two laps of the country loop, with one racer.',
+    layout: LAYOUT.LAYOUT_OPEN_COUNTRY_LAPS,
+    difficulty: 2,
+    opponentName: 'Country Racer',
+    opponentType: 'sedan',
+    opponentTopSpeedMps: 25,
+    rewardCredits: 300,
+  },
+  {
+    id: 'open-long-road-race',
+    name: 'Long Road',
+    summary: 'One long run across the countryside, with one racer.',
+    layout: LAYOUT.LAYOUT_OPEN_LONG_ROAD,
+    difficulty: 2,
+    opponentName: 'Long Road Racer',
+    opponentType: 'sedan',
+    opponentTopSpeedMps: 26,
+    rewardCredits: 350,
+  },
+];
 
 /** Every career race, in catalogue order. The race controller builds these alongside the free-roam events. */
 export const CAREER_RACE_EVENTS: readonly RaceEventDefinition[] = [
@@ -212,10 +486,20 @@ export const CAREER_RACE_EVENTS: readonly RaceEventDefinition[] = [
   blockLapsRace(),
   checkpointRace(),
   clockRace(),
+  raceFrom(QUAY_RUN),
   warehouseRace(),
   seamRace(),
   tightCornersRace(),
+  ridgeCircuitRace(),
+  highwayRunRace(),
+  columnDashRace(),
+  raceFrom(OVERPASS_RUN),
+  raceFrom(POND_LAPS),
+  raceFrom(BARN_RUN),
+  raceFrom(LONG_HAUL),
+  raceFrom(SERVICE_ROAD_RUN),
   ...RIVALS.map((rival) => rivalRace(rival.id)),
+  ...OPEN_RACES.map(raceFrom),
 ];
 
 /** Race event ids that belong to the career. Free-roam events are not in this set. */

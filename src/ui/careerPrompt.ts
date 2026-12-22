@@ -16,3 +16,16 @@ export interface CareerPromptInput {
 export function careerPromptVisible(input: CareerPromptInput): boolean {
   return !input.started && !input.hubOpen && !input.dismissed;
 }
+
+/**
+ * On a touch screen the prompt hides itself after this long. A phone has no C key, so the prompt there points at the
+ * Career panel on the HUD instead, and it leaves the map and the pedals clear once the player has read it.
+ */
+export const TOUCH_PROMPT_HIDE_MS = 8000;
+
+/** The prompt's wording. On a touch screen (coarse pointer) there is no C key, so it names the Career panel instead. */
+export function careerPromptCopy(coarsePointer: boolean): { keyLabel: string | null; text: string } {
+  return coarsePointer
+    ? { keyLabel: null, text: 'Tap the Career panel to start career mode' }
+    : { keyLabel: 'C', text: 'Press C to start career mode' };
+}

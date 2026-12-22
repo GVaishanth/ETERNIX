@@ -6,6 +6,7 @@ import { AI_CONFIG } from '../config/aiConfig';
 import { computeMaxSteerAngle } from '../simulation/vehicle';
 import type { GroundBox } from '../simulation/obb';
 import { isLaneChange, laneSample, nearestOnLane, successorOf, type LaneGraph, type LanePath } from '../traffic/laneGraph';
+import { atSameLevel } from '../traffic/trafficCollision';
 
 /*
  * Opponent AI controller (Part 4). Outputs the same input fields as the player (steer, throttle, brake). It drives the
@@ -22,6 +23,11 @@ export interface AiObstacle {
   key: string;
   box: GroundBox;
   speedMps: number;
+  /**
+   * Height of the obstacle, metres. An obstacle on another level (a car on the mountain road above the tunnel) is not
+   * sensed by a car below it. Optional: without a height the obstacle is sensed in plan, as before.
+   */
+  y?: number;
 }
 
 export type AiState = 'follow' | 'brake' | 'recover' | 'lost';
@@ -212,7 +218,7 @@ export class AiDriver {
     const curveLimit = this.curveSpeedLimit();
     targetSpeed = Math.min(targetSpeed, curveLimit);
 
-    const obstacleGap = this.rules.respectObstacles ? this.obstacleGap(obstacles) : null;
+    const obstacleGap = this.rules.respectObstacles ? this.obstacleGap(obstacles, state.position.y) : null;
     if (obstacleGap !== null) {
       if (obstacleGap <= AI_CONFIG.stopGapMeters) {
         targetSpeed = 0;
@@ -314,7 +320,7 @@ export class AiDriver {
    * Gap to the nearest obstacle on the route, measured from the nose. Walks the route in 1 m steps, and stops at the
    * first route point inside an obstacle widened by the corridor. The nose reaches that point after `distance - nose`.
    */
-  private obstacleGap(obstacles: readonly AiObstacle[]): number | null {
+  private obstacleGap(obstacles: readonly AiObstacle[], selfY?: number): number | null {
     if (obstacles.length === 0) return null;
     const noseMeters = VEHICLE_CONFIG.footprintFrontMeters;
     const corridor = AI_CONFIG.obstacleCorridorHalfWidthMeters;
@@ -322,6 +328,8 @@ export class AiDriver {
       const point = routePointAt(this.graph, this.laneId, this.s, distance, this.nextOf);
       if (!point) break;
       for (const obstacle of obstacles) {
+        // A car on another level is not in the way: the road above the tunnel is not the road below it.
+        if (!atSameLevel(selfY, obstacle.y)) continue;
         if (pointInBox(point.x, point.z, obstacle.box, corridor)) return Math.max(0, distance - noseMeters);
       }
     }

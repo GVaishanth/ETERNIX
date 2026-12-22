@@ -1,6 +1,7 @@
 import { Box3, Frustum, PerspectiveCamera, Vector3, type Group, type WebGLRenderer } from 'three';
 import { createChaseCameraState, speedFraction, updateChaseCamera, type ChaseCameraState } from '../camera/chaseCamera';
 import { CHASE_CAMERA_CONFIG } from '../config/cameraConfig';
+import { insideTunnelBore } from '../world/city/tunnelBore';
 import { evaluateGarageEntryAt } from '../garage/garageGate';
 import { useGarageUiStore } from '../state/garageUiStore';
 import { useCareerUiStore } from '../state/careerUiStore';
@@ -10,6 +11,9 @@ import { useQualityStore } from '../state/qualityStore';
 import { useRaceStore } from '../state/raceStore';
 import { getAudioSession, pageHasUserActivation } from '../audio/audioSession';
 import { effectFeed } from './effectFeed';
+import { tollGateFeed } from './tollGateFeed';
+import { railCrossingFeed } from './railCrossingFeed';
+import { trafficSignalFeed } from './trafficSignalFeed';
 import { slipAngleRadians } from '../simulation/vehicle';
 import { evaluateCareerHubGate } from '../career/careerHubGate';
 import {
@@ -61,6 +65,10 @@ import { forwardFromYaw } from '../core/coordinates';
 const DIAGNOSTICS_ENABLED = import.meta.env.DEV;
 const CHASE_CAMERA_NAME = 'ChaseCamera';
 const NEUTRAL_INPUT: InputState = { steer: 0, throttle: 0, brake: 0, handbrake: 0 };
+/** Jump camera: one full orbit of the car over the whole jump, then the chase camera takes over again. */
+/** Jump camera orbit radius and height above the car, metres. */
+const JUMP_CAM_RADIUS_METERS = 9;
+const JUMP_CAM_HEIGHT_METERS = 3.5;
 /** Development overview camera pose, simulation space. Fixed above the test circuit, looking at its centre. */
 const OVERVIEW_POSITION = { x: -180, y: 500, z: -260 };
 const OVERVIEW_TARGET = { x: -180, y: 0, z: 170 };
@@ -138,7 +146,13 @@ export class RenderLoop {
   private lastBustCount = 0;
   private readonly roadValidation: { valid: boolean; issueCount: number; connectionCount: number } | null;
   private readonly cameraTarget = new Vector3();
+  /** Launch refusals already shown to the driver. */
+  private launchRefusalsShown = 0;
   private overview = false;
+  /** True while the jump camera has been used. The chase camera then snaps back on landing. */
+  private jumpCamActive = false;
+  /** Throttle input, 0..1, published to the HUD's accelerator display. */
+  private throttleInput = 0;
   private rigRoot: Group | null = null;
   private lastVolume: number | null = null;
   private lastPursuitState = 'INACTIVE';
@@ -208,7 +222,7 @@ export class RenderLoop {
     this.race?.syncPaused(paused);
     const inputState: InputState = paused ? NEUTRAL_INPUT : this.input.sample();
     if (!paused) {
-      this.simulation.update(frameSeconds, inputState);
+      this.simulation.update(frameSeconds * this.simulation.jumpTimeScale(), inputState);
     }
     // A busted reset moves the car to the spawn in one step. The camera snaps with it, as it does for R, so it never
     // sweeps across the map from the capture point.
@@ -226,7 +240,20 @@ export class RenderLoop {
     effectFeed.lateralSpeed = pose.speed * Math.sin(slipAngleRadians(pose));
     effectFeed.handbrake = inputState.handbrake > 0.5;
     effectFeed.throttle = inputState.throttle;
+    this.throttleInput = inputState.throttle;
     effectFeed.wheelSpin = pose.wheelSpin;
+    effectFeed.underground = this.simulation.inUnderground;
+    // A launch refused for being too slow to clear the tunnel: tell the driver once per refusal.
+    const refusals = this.simulation.launchRefusals;
+    if (refusals !== this.launchRefusalsShown) {
+      this.launchRefusalsShown = refusals;
+      useAppStore.getState().showNotice('Too slow to jump the ramp. Back on the ramp.');
+    }
+    // Toll gate states for the gate meshes (presentation only). The break time is simulated time, so it pauses with the car.
+    tollGateFeed.simSeconds = this.simulation.simulatedSeconds;
+    tollGateFeed.gates = this.simulation.tollGateStates();
+    railCrossingFeed.simSeconds = this.simulation.simulatedSeconds;
+    trafficSignalFeed.simSeconds = this.simulation.simulatedSeconds;
     this.tickAudio(paused, inputState, pose.speed);
     // Floating origin. The looping world draws relative to the car, and the camera uses the same origin. A finite world
     // keeps the origin at zero, so its scene is unchanged.
@@ -234,6 +261,15 @@ export class RenderLoop {
     this.planarOrigin.x = loopPeriod !== null ? pose.position.x : 0;
     this.planarOrigin.z = loopPeriod !== null ? pose.position.z : 0;
     if (this.origin) applyWorldOrigin(this.origin, this.planarOrigin);
+    // Indoors when the camera is inside the bore. The camera is relative to the floating origin, so it is put back into
+    // simulation coordinates, and wrapped into the base period for a looping world (the bore is in the base period).
+    {
+      const simX = camera.position.x + this.planarOrigin.x;
+      const simZ = camera.position.z + this.planarOrigin.z;
+      const bx = loopPeriod !== null ? wrapToBase(simX, loopPeriod) : simX;
+      const bz = loopPeriod !== null ? wrapToBase(simZ, loopPeriod) : simZ;
+      if (insideTunnelBore(bx, camera.position.y, bz)) effectFeed.underground = true;
+    }
     // Minimap marker pose. Written as plain values, so it causes no React work. The looping world's minimap shows one
     // period, so the marker is wrapped into the base domain.
     setMinimapPose(
@@ -284,7 +320,17 @@ export class RenderLoop {
     const rig = this.resolveRig(vehicle);
     if (rig) applyVehicleRig(rig, pose, this.simulation.getRenderBody(), this.simulation.getRenderRoadPitch());
 
-    if (this.overview) {
+    const devCamera = import.meta.env.DEV ? window.__STREET_RACER_DEBUG__?.cameraOverride : undefined;
+    if (devCamera) {
+      // DEV only: a free camera set by a browser check. The chase state is not advanced.
+      const fov = devCamera.fovDegrees ?? 50;
+      if (camera.fov !== fov) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+      setRenderVectorFrom(camera.position, devCamera.position, this.planarOrigin);
+      camera.lookAt(setRenderVectorFrom(this.cameraTarget, devCamera.target, this.planarOrigin));
+    } else if (this.overview) {
       // Development overview: a fixed pose, so the road layout can be checked at a glance. The chase state is
       // not advanced, and it snaps back on exit.
       if (camera.fov !== OVERVIEW_FOV_DEGREES) {
@@ -293,7 +339,36 @@ export class RenderLoop {
       }
       setRenderVectorFrom(camera.position, OVERVIEW_POSITION, this.planarOrigin);
       camera.lookAt(setRenderVectorFrom(this.cameraTarget, OVERVIEW_TARGET, this.planarOrigin));
+    } else if (this.simulation.isJumping()) {
+      // Jump camera: the car is in the air, so the camera orbits it once over the flight, seen from behind at the start.
+      this.jumpCamActive = true;
+      const fraction = this.simulation.jumpProgress();
+      const spin = 2 * Math.PI * fraction * fraction * (3 - 2 * fraction);
+      const sinYaw = Math.sin(pose.yaw);
+      const cosYaw = Math.cos(pose.yaw);
+      // Horizontal basis: `back` points behind the car, `side` is 90 degrees from it.
+      const backX = -sinYaw;
+      const backZ = -cosYaw;
+      const sideX = cosYaw;
+      const sideZ = -sinYaw;
+      const offsetX = JUMP_CAM_RADIUS_METERS * (Math.cos(spin) * backX + Math.sin(spin) * sideX);
+      const offsetZ = JUMP_CAM_RADIUS_METERS * (Math.cos(spin) * backZ + Math.sin(spin) * sideZ);
+      if (camera.fov !== CHASE_CAMERA_CONFIG.fovBaseDegrees) {
+        camera.fov = CHASE_CAMERA_CONFIG.fovBaseDegrees;
+        camera.updateProjectionMatrix();
+      }
+      setRenderVectorFrom(
+        camera.position,
+        { x: pose.position.x + offsetX, y: pose.position.y + JUMP_CAM_HEIGHT_METERS, z: pose.position.z + offsetZ },
+        this.planarOrigin,
+      );
+      camera.lookAt(setRenderVectorFrom(this.cameraTarget, { x: pose.position.x, y: pose.position.y + 1.2, z: pose.position.z }, this.planarOrigin));
     } else {
+      if (this.jumpCamActive) {
+        // Landed: the chase camera snaps back to the car, with no sweep from the orbit.
+        this.jumpCamActive = false;
+        this.chase.initialized = false;
+      }
       // A zero step while paused freezes the camera. Reset snaps it because `initialized` was cleared.
       updateChaseCamera(this.chase, pose, CHASE_CAMERA_CONFIG, this.simulation.vehicleConfig.maxForwardSpeedMps, paused ? 0 : frameSeconds);
       if (camera.fov !== this.chase.fovDegrees) {
@@ -302,6 +377,11 @@ export class RenderLoop {
       }
       setRenderVectorFrom(camera.position, this.chase.position, this.planarOrigin);
       camera.lookAt(setRenderVectorFrom(this.cameraTarget, this.chase.target, this.planarOrigin));
+    }
+
+    if (import.meta.env.DEV && window.__STREET_RACER_DEBUG__) {
+      // DEV only: the camera in simulation space, for browser checks of the camera path.
+      window.__STREET_RACER_DEBUG__.cameraSim = { x: camera.position.x + this.planarOrigin.x, y: camera.position.y, z: -camera.position.z + this.planarOrigin.z };
     }
 
     if (!this.started) {
@@ -428,6 +508,8 @@ export class RenderLoop {
     if (!timer.fired) return;
     const state = this.simulation.state;
     useAppStore.getState().setHud({
+      throttle: this.throttleInput,
+      airborne: this.simulation.isJumping(),
       speedKph: Math.abs(metersPerSecondToKph(state.speed)),
       speedMph: Math.abs(metersPerSecondToMph(state.speed)),
       speedFraction: speedFraction(state.speed, this.simulation.vehicleConfig.maxForwardSpeedMps),
@@ -493,7 +575,8 @@ export class RenderLoop {
       lateralSpeedMetersPerSecond: effectFeed.lateralSpeed,
       handbrake: effectFeed.handbrake,
       pursuitState,
-      rainWetness: useEnvironmentStore.getState().weather === 'rain' ? 1 : 0,
+      // No rain sound indoors: the tunnel is under the mountain.
+      rainWetness: useEnvironmentStore.getState().weather === 'rain' && !effectFeed.underground ? 1 : 0,
     });
   }
 

@@ -1,13 +1,17 @@
 import { forwardFromYaw, rightFromYaw } from '../core/coordinates';
 import { TRAFFIC_CONFIG } from '../config/trafficConfig';
 import { groundBoxFromPose, groundBoxOverlap, type GroundBox } from '../simulation/obb';
+
+/** Half the width of a stop-line box: the lane's centre, so an opponent on the other side of the road is not stopped by it. */
+const STOP_LINE_HALF_WIDTH_METERS = 1.8;
 import { signedDistance, type RoadBoundary } from '../simulation/roadBoundary';
 import type { RoadNetwork } from '../world/roadTypes';
 import { chainDistance, laneSample, nearestOnLane, successorOf, type LaneGraph, type LanePath } from './laneGraph';
 import { findTrafficType, trafficDimensions, type PlayerFootprint, type PlayerPose, type TrafficTypeId } from './trafficTypes';
 import { SpatialHash } from '../simulation/spatialHash';
 import { ContactLog } from './contactLog';
-import { findPlayerContact, findTrafficPairs, playerBox, shiftBox, vehicleBox, type TrafficPair } from './trafficCollision';
+import { signalLightFor, type SignalLight, type SignalSource } from './trafficSignals';
+import { atSameLevel, findPlayerContact, findTrafficPairs, playerBox, shiftBox, vehicleBox, type TrafficPair } from './trafficCollision';
 import { baseImage, imageNear } from '../world/wrap/worldWrap';
 import {
   approachHeading,
@@ -68,12 +72,19 @@ export interface TrafficStats {
   stallRecycled: number;
   /** Lane transitions where the pose did not match the next lane's start. Should always be zero. */
   invalidTransitions: number;
+  /**
+   * Overlaps between two cars, corrected by setting the rear one back along its lane. A merge at a mixed junction (three lanes
+   * feeding two) can bring two cars onto one lane at once, so this is where such a car is set back.
+   */
+  overlapCorrections: number;
   rejections: Partial<Record<SpawnRejection, number>>;
 }
 
 export interface TrafficSystemOptions {
   capacity?: number;
   playerFootprint: PlayerFootprint;
+  /** The traffic signals of the world. Null: no signals. */
+  signals?: SignalSource | null;
 }
 
 const MAX_LANE_HOPS = 12;
@@ -99,7 +110,7 @@ function boxCorners(box: GroundBox): Array<{ x: number; z: number }> {
 export class TrafficSystem {
   readonly capacity: number;
   readonly vehicles: TrafficVehicle[];
-  readonly stats: TrafficStats = { spawned: 0, recycled: 0, stallRecycled: 0, invalidTransitions: 0, rejections: {} };
+  readonly stats: TrafficStats = { spawned: 0, recycled: 0, stallRecycled: 0, invalidTransitions: 0, overlapCorrections: 0, rejections: {} };
   /** Contacts recorded once per event, with ids. Read by diagnostics and tests. */
   readonly contacts: ContactLog;
   private readonly hash: SpatialHash;
@@ -109,6 +120,9 @@ export class TrafficSystem {
 
   private readonly graph: LaneGraph;
   private readonly boundary: RoadBoundary | null;
+  private readonly signals: SignalSource | null;
+  /** Simulated time, seconds: the sum of the fixed steps. The signals read it, so the lights match the simulation's. */
+  private clockSeconds = 0;
   private readonly playerFootprint: PlayerFootprint;
   private readonly junctionBoxes: Array<{ cx: number; cz: number; halfSize: number }>;
   private readonly lanesByLaneId: Map<string, LanePath>;
@@ -123,6 +137,7 @@ export class TrafficSystem {
     this.hash = new SpatialHash(TRAFFIC_CONFIG.collision.hashCellMeters);
     this.contacts = new ContactLog(TRAFFIC_CONFIG.collision.eventLogCapacity);
     this.boundary = boundary;
+    this.signals = options.signals ?? null;
     this.period = network.periodMeters ?? null;
     this.playerFootprint = options.playerFootprint;
     this.graph = graph;
@@ -172,6 +187,7 @@ export class TrafficSystem {
       // The other vehicle, in the image nearest the candidate (a seam can lie between them).
       const otherPose = { x: imageNear(pose.x, other.x, this.period), z: imageNear(pose.z, other.z, this.period), heading: other.heading };
       const otherBox = groundBoxFromPose(otherPose.x, otherPose.z, otherPose.heading, otherDims.rearMeters, otherDims.noseMeters, otherDims.halfWidthMeters);
+      if (!atSameLevel(pose.y, other.y)) continue;
       if (groundBoxOverlap(expandBox(box, margin), otherBox).overlapping) return reject('overlap-vehicle');
     }
 
@@ -183,7 +199,7 @@ export class TrafficSystem {
       this.playerFootprint.noseMeters,
       this.playerFootprint.halfWidthMeters,
     );
-    if (groundBoxOverlap(expandBox(box, margin), playerBox).overlapping) return reject('overlap-player');
+    if (atSameLevel(pose.y, player.y) && groundBoxOverlap(expandBox(box, margin), playerBox).overlapping) return reject('overlap-player');
 
     // Position relative to the player, in the player's own frame.
     const forward = forwardFromYaw(player.yaw);
@@ -265,10 +281,63 @@ export class TrafficSystem {
     return { ok: true, id: slot.id };
   }
 
+  /**
+   * The active vehicles, with their position, heading, speed, and the light its approach shows now (null off an approach).
+   * For the signals, the pursuit, and the DEV read-outs.
+   */
+  activeCars(): Array<{ id: number; x: number; z: number; yaw: number; speed: number; light: SignalLight | null; toLineMeters: number | null }> {
+    const out: Array<{ id: number; x: number; z: number; yaw: number; speed: number; light: SignalLight | null; toLineMeters: number | null }> = [];
+    for (const vehicle of this.vehicles) {
+      if (!vehicle.active || !vehicle.laneId) continue;
+      const lane = this.lanesByLaneId.get(vehicle.laneId);
+      if (!lane) continue;
+      const pose = laneSample(lane, vehicle.s);
+      const onApproach = this.signals?.approaches.has(vehicle.laneId) ?? false;
+      out.push({
+        id: vehicle.id,
+        x: pose.x,
+        z: pose.z,
+        yaw: pose.heading,
+        speed: vehicle.speed,
+        light: this.lightOnApproach(vehicle.laneId),
+        toLineMeters: onApproach ? lane.lengthMeters - vehicle.s : null,
+      });
+    }
+    return out;
+  }
+
+  /** The light the approach lane's signal shows now, or null when the lane is not an approach. */
+  private lightOnApproach(laneId: string): SignalLight | null {
+    if (!this.signals) return null;
+    const approach = this.signals.approaches.get(laneId);
+    const junction = approach ? this.signals.junctions.get(approach.junctionId) : undefined;
+    return approach && junction ? signalLightFor(junction, approach.axis, this.clockSeconds) : null;
+  }
+
+  /**
+   * A box across the stop line of a red approach lane, for AI drivers that treat a red light as a stopped obstacle. The
+   * box sits a stop margin before the lane's end, on the lane centre. Null when the lane is not an approach or its light
+   * is not red.
+   */
+  stopLineBox(laneId: string): GroundBox | null {
+    if (this.lightOnApproach(laneId) !== 'red') return null;
+    const lane = this.lanesByLaneId.get(laneId);
+    if (!lane) return null;
+    const pose = laneSample(lane, Math.max(0, lane.lengthMeters - TRAFFIC_CONFIG.signals.stopMarginMeters));
+    return groundBoxFromPose(pose.x, pose.z, pose.heading, 0.5, 0.5, STOP_LINE_HALF_WIDTH_METERS);
+  }
+
+  /** Holds a vehicle at a stop for `seconds` (the police pulled it over). */
+  holdVehicle(id: number, seconds: number): void {
+    const vehicle = this.vehicles[id];
+    if (vehicle) vehicle.holdSeconds = seconds;
+  }
+
   /** Advances all active traffic by one fixed step. */
   step(dtSeconds: number, player: PlayerPose): void {
     this.playerPose = player;
     if (!(dtSeconds > 0)) return;
+    this.clockSeconds += dtSeconds;
 
     const leaders = this.computeLeaders();
     for (const vehicle of this.vehicles) {
@@ -278,12 +347,15 @@ export class TrafficSystem {
       if (!lane) continue;
 
       const leader = leaders.get(vehicle.id) ?? null;
-      vehicle.leaderId = leader && !leader.isPlayer ? leader.vehicleId : null;
+      vehicle.leaderId = leader && !leader.isPlayer && !leader.isSignal ? leader.vehicleId : null;
       vehicle.leaderIsPlayer = leader?.isPlayer ?? false;
       vehicle.leaderGapMeters = leader?.gapMeters ?? null;
       vehicle.leaderSpeed = leader?.speedMps ?? null;
 
-      const desired = Math.min(vehicle.cruiseSpeed, lane.speedLimitMps);
+      // A vehicle held by the police aims for a stop; the IDM brakes it to rest.
+      const held = vehicle.holdSeconds > 0;
+      if (held) vehicle.holdSeconds = Math.max(0, vehicle.holdSeconds - dtSeconds);
+      const desired = held ? 0 : Math.min(vehicle.cruiseSpeed, lane.speedLimitMps);
       const raw = idmAcceleration(
         {
           desiredSpeedMps: desired,
@@ -319,19 +391,19 @@ export class TrafficSystem {
    * by the player. Returns null when there is no contact.
    */
   resolvePlayerContact(player: PlayerPose): DrivenContact | null {
-    return this.resolveDrivenContact(playerBox(player, this.playerFootprint), 'player');
+    return this.resolveDrivenContact(playerBox(player, this.playerFootprint), 'player', 'opponent-traffic', player.y);
   }
 
   /**
    * Contact between any driven car and traffic. `label` is 'player' or an opponent id. The driven car is corrected
    * by the caller. Traffic is never moved, so the correction always belongs to the driven car.
    */
-  resolveDrivenContact(driven: GroundBox, label: string, kind: 'opponent-traffic' | 'police-traffic' = 'opponent-traffic'): DrivenContact | null {
+  resolveDrivenContact(driven: GroundBox, label: string, kind: 'opponent-traffic' | 'police-traffic' = 'opponent-traffic', drivenY?: number): DrivenContact | null {
     this.rebuildHash();
     // Traffic boxes live in the base domain. The driven box is moved there first; the overlap, and so the correction, is
     // unchanged by a translation.
     const box = shiftBox(driven, baseImage(driven.cx, this.period) - driven.cx, baseImage(driven.cz, this.period) - driven.cz);
-    const hit = findPlayerContact(this.vehicles, this.boxes, box, this.hash, this.scratchIds, this.period);
+    const hit = findPlayerContact(this.vehicles, this.boxes, box, this.hash, this.scratchIds, this.period, drivenY);
     if (!hit) return null;
     this.contacts.touch(label === 'player' ? 'player-traffic' : kind, label, String(hit.vehicle.id));
     const maxPush = TRAFFIC_CONFIG.collision.maxPlayerPushPerStepMeters;
@@ -346,12 +418,12 @@ export class TrafficSystem {
   }
 
   /** Active traffic boxes and speeds, for the AI's obstacle sensing. Allocates a small list per call. */
-  activeObstacles(): Array<{ key: string; box: GroundBox; speedMps: number }> {
+  activeObstacles(): Array<{ key: string; box: GroundBox; speedMps: number; y: number }> {
     this.refreshBoxes();
-    const out: Array<{ key: string; box: GroundBox; speedMps: number }> = [];
+    const out: Array<{ key: string; box: GroundBox; speedMps: number; y: number }> = [];
     for (const vehicle of this.vehicles) {
       const box = this.boxes[vehicle.id];
-      if (vehicle.active && box) out.push({ key: `traffic:${vehicle.id}`, box, speedMps: vehicle.speed });
+      if (vehicle.active && box) out.push({ key: `traffic:${vehicle.id}`, box, speedMps: vehicle.speed, y: vehicle.y });
     }
     return out;
   }
@@ -397,6 +469,7 @@ export class TrafficSystem {
       const lane = this.lanesByLaneId.get(follower.laneId ?? '');
       if (!lane) continue;
       follower.s = Math.max(0, follower.s - pair.overlap.depthMeters - TRAFFIC_CONFIG.collision.separationMarginMeters);
+      this.stats.overlapCorrections += 1;
       follower.speed = Math.min(follower.speed, leader.speed);
       this.refreshPose(follower, 0);
     }
@@ -496,13 +569,13 @@ export class TrafficSystem {
    * Nearest active vehicle ahead on the same lane chain, within the lookahead. Chains through successor lanes only,
    * so a leader on the next straight is seen at its true distance. Gap = chain distance minus both vehicle lengths.
    */
-  private computeLeaders(): Map<number, { vehicleId: number; gapMeters: number; speedMps: number; isPlayer: boolean }> {
+  private computeLeaders(): Map<number, { vehicleId: number; gapMeters: number; speedMps: number; isPlayer: boolean; isSignal?: boolean }> {
     const lookahead = TRAFFIC_CONFIG.leaderLookaheadMeters;
-    const result = new Map<number, { vehicleId: number; gapMeters: number; speedMps: number; isPlayer: boolean }>();
+    const result = new Map<number, { vehicleId: number; gapMeters: number; speedMps: number; isPlayer: boolean; isSignal?: boolean }>();
     for (const vehicle of this.vehicles) {
       if (!vehicle.active || !vehicle.typeId || !vehicle.laneId) continue;
       const nose = trafficDimensions(findTrafficType(vehicle.typeId)).noseMeters;
-      let best: { vehicleId: number; gapMeters: number; speedMps: number; isPlayer: boolean } | null = null;
+      let best: { vehicleId: number; gapMeters: number; speedMps: number; isPlayer: boolean; isSignal?: boolean } | null = null;
       for (const other of this.vehicles) {
         if (!other.active || other.id === vehicle.id || !other.typeId || !other.laneId) continue;
         const distance = chainDistance(this.graph, vehicle.laneId, vehicle.s, other.laneId, other.s, lookahead);
@@ -516,9 +589,33 @@ export class TrafficSystem {
       if (playerLeader && (!best || playerLeader.gapMeters < best.gapMeters)) {
         best = { vehicleId: -1, gapMeters: playerLeader.gapMeters, speedMps: playerLeader.speedMps, isPlayer: true };
       }
+      // A red light is a stopped car at the stop line, for a vehicle on an approach lane.
+      const signalLeader = this.signalObstacle(vehicle, nose);
+      if (signalLeader && (!best || signalLeader.gapMeters < best.gapMeters)) {
+        best = { vehicleId: -1, gapMeters: signalLeader.gapMeters, speedMps: 0, isPlayer: false, isSignal: true };
+      }
       if (best) result.set(vehicle.id, best);
     }
     return result;
+  }
+
+  /**
+   * The stop line of a red light, as an obstacle, for a vehicle on an approach lane. The gap is measured from the nose to
+   * the lane's end. Null when the light is not red, or the stop line is out of the lookahead.
+   */
+  private signalObstacle(vehicle: TrafficVehicle, nose: number): { gapMeters: number } | null {
+    if (!this.signals || !vehicle.laneId) return null;
+    const approach = this.signals.approaches.get(vehicle.laneId);
+    if (!approach) return null;
+    const junction = this.signals.junctions.get(approach.junctionId);
+    if (!junction) return null;
+    if (signalLightFor(junction, approach.axis, this.clockSeconds) !== 'red') return null;
+    const lane = this.lanesByLaneId.get(vehicle.laneId);
+    if (!lane) return null;
+    const toLine = lane.lengthMeters - vehicle.s;
+    const gap = toLine - nose - TRAFFIC_CONFIG.signals.stopMarginMeters;
+    if (gap < 0 || gap > TRAFFIC_CONFIG.leaderLookaheadMeters) return null;
+    return { gapMeters: gap };
   }
 
   /**
@@ -569,6 +666,7 @@ export class TrafficSystem {
     this.stats.stallRecycled = 0;
     this.contacts.clear();
     this.stats.invalidTransitions = 0;
+    this.stats.overlapCorrections = 0;
     this.stats.rejections = {};
   }
 }

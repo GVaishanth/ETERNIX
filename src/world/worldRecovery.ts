@@ -101,19 +101,32 @@ export function stepRecoveryMonitor(
 }
 
 /**
+ * How close, in height, a lane must be to the car to be a recovery target when the car's height is known, metres. A road
+ * above a tunnel is in the same plan position as the tunnel road below it, so the height decides which one the car returns to.
+ */
+export const RECOVERY_LEVEL_METERS = 1;
+
+/**
  * Nearest point on a driving lane (segment lanes only, never connectors), with the lane heading as the yaw. Returns null
  * when there are no lanes. Used only on recovery, so a linear scan is fine.
+ *
+ * When the car's height is given, the nearest lane at that height is preferred (within RECOVERY_LEVEL_METERS). A car on the
+ * road above a tunnel is then returned to that road, not to the tunnel road beneath it. With no lane at the car's height,
+ * or with no height given, the nearest lane in plan is taken, as before. The pose's height is the lane's height at that point.
  */
-export function nearestRecoveryPose(lanes: readonly LanePath[], x: number, z: number): RecoveryPose | null {
-  let best: { lane: LanePath; s: number; distance: number } | null = null;
+export function nearestRecoveryPose(lanes: readonly LanePath[], x: number, z: number, heightMeters?: number): RecoveryPose | null {
+  let nearest: { lane: LanePath; s: number; distance: number } | null = null;
+  let atLevel: { lane: LanePath; s: number; distance: number } | null = null;
   for (const lane of lanes) {
     if (lane.kind !== 'segment') continue;
     const near = nearestOnLane(lane, x, z);
     if (!near) continue;
-    if (!best || near.distance < best.distance) best = { lane, s: near.s, distance: near.distance };
+    if (!nearest || near.distance < nearest.distance) nearest = { lane, s: near.s, distance: near.distance };
+    if (heightMeters === undefined || Math.abs(laneSample(lane, near.s).y - heightMeters) > RECOVERY_LEVEL_METERS) continue;
+    if (!atLevel || near.distance < atLevel.distance) atLevel = { lane, s: near.s, distance: near.distance };
   }
+  const best = atLevel ?? nearest;
   if (!best) return null;
   const sample = laneSample(best.lane, best.s);
-  const y = best.lane.points[0]?.y ?? 0;
-  return { position: { x: sample.x, y, z: sample.z }, yawRadians: sample.heading };
+  return { position: { x: sample.x, y: sample.y, z: sample.z }, yawRadians: sample.heading };
 }

@@ -47,6 +47,11 @@ export interface WorldDefinition {
   bounds: WorldBounds | null;
   /** Directed lane graph for traffic. Null for legacy, which has no traffic. */
   lanes: LaneGraph | null;
+  /**
+   * The lane graph the car's height is read from. It includes the dead-end spurs (the launch lip), which `lanes` leaves out
+   * for routing. Null where `lanes` is null.
+   */
+  heightLanes: LaneGraph | null;
   /** Fixed traffic spawn requests. Empty for legacy. */
   trafficScenario: readonly SpawnRequest[];
   /** Opponent AI cars. Empty for legacy. */
@@ -85,6 +90,20 @@ function boundsOf(boundary: RoadBoundary): WorldBounds {
 }
 
 /** Builds (once per id) the world definition. Deterministic. */
+const heightLaneGraphs = new WeakMap<RoadNetwork, LaneGraph>();
+
+/**
+ * The height graph of a network (it includes the spurs). Built on first use, so a test that never reads the height does not
+ * pay for the second build (about a second on the city).
+ */
+function heightLanesOf(network: RoadNetwork): LaneGraph {
+  const cached = heightLaneGraphs.get(network);
+  if (cached) return cached;
+  const built = buildLaneGraph(network, { includeSpurs: true });
+  heightLaneGraphs.set(network, built);
+  return built;
+}
+
 export function getWorldDefinition(id: WorldId): WorldDefinition {
   const cached = cache.get(id);
   if (cached) return cached;
@@ -99,6 +118,7 @@ export function getWorldDefinition(id: WorldId): WorldDefinition {
       spawn: { position: { ...VEHICLE_SPAWN }, yawRadians: VEHICLE_SPAWN_YAW_RADIANS },
       bounds: null,
       lanes: null,
+      heightLanes: null,
       trafficScenario: [],
       opponents: [],
       city: null,
@@ -121,6 +141,9 @@ export function getWorldDefinition(id: WorldId): WorldDefinition {
       spawn: { position: { ...network.spawn.position }, yawRadians: network.spawn.yawRadians },
       bounds: boundsOf(boundary),
       lanes: buildLaneGraph(network),
+      get heightLanes() {
+        return heightLanesOf(network);
+      },
       trafficScenario: [],
       opponents: [],
       city: { scenery: buildLoopScenery(periodMeters, hillsideGroundFor(network)) },
@@ -141,6 +164,9 @@ export function getWorldDefinition(id: WorldId): WorldDefinition {
       spawn: { position: { ...network.spawn.position }, yawRadians: network.spawn.yawRadians },
       bounds: boundsOf(boundary),
       lanes: buildLaneGraph(network),
+      get heightLanes() {
+        return heightLanesOf(network);
+      },
       trafficScenario: CITY_TRAFFIC_SCENARIO,
       opponents: [],
       city: { scenery: buildCityScenery(undefined, hillsideGroundFor(network)) },
@@ -160,6 +186,9 @@ export function getWorldDefinition(id: WorldId): WorldDefinition {
       spawn: { position: { ...network.spawn.position }, yawRadians: network.spawn.yawRadians },
       bounds: boundsOf(boundary),
       lanes: buildLaneGraph(network),
+      get heightLanes() {
+        return heightLanesOf(network);
+      },
       trafficScenario: CIRCUIT_TRAFFIC_SCENARIO,
       opponents: CIRCUIT_OPPONENT_SPECS,
       city: null,

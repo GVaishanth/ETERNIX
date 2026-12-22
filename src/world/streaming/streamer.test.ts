@@ -102,7 +102,9 @@ describe('world streamer on the city', () => {
         if (inside) expect(mounted.includes(footprint.owner), `${footprint.segmentId} at ${x}`).toBe(true);
       }
     }
-    expect(streamer.stats().started).toBeGreaterThan(index.chunks.size / 2);
+    // A 2 km drive crosses 2000 / SIZE chunk columns, and each column needs several rows loaded around the car. The grid
+    // is now 15 x 15 chunks, so "half the grid" no longer means the drive. Three chunks per crossed column is the floor.
+    expect(streamer.stats().started).toBeGreaterThan(3 * (2000 / SIZE));
   });
 
   it('unloads chunks far behind after a teleport and releases their records', () => {

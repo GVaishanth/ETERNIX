@@ -267,30 +267,143 @@ canvas {
   overflow-wrap: anywhere;
 }
 
-/* City minimap (Part 5). Bottom right, fixed scale, draw-only canvas. */
+/* City minimap (Part 5). Fixed scale. Position and size are set inline (minimapView.ts). Drag the top bar to move it,
+   drag the corner to resize it, or use the + and - buttons. The canvas itself is draw-only. */
 .minimap {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
-  width: 220px;
-  height: 220px;
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 6px;
   overflow: hidden;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
 }
 
 .minimap canvas {
   display: block;
-  width: 220px;
-  height: 220px;
+  pointer-events: none;
+}
+
+.minimap-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 0 8px;
+  background: rgba(10, 12, 16, 0.72);
+  color: #e9edf2;
+  font: 11px system-ui, sans-serif;
+  pointer-events: none;
+}
+
+.minimap-sizers {
+  pointer-events: auto;
+  display: flex;
+  gap: 4px;
+}
+
+.minimap-sizers button {
+  width: 18px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e9edf2;
+  font: 12px/14px system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.minimap-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  pointer-events: auto;
+  touch-action: none;
+  background: linear-gradient(135deg, transparent 0 50%, rgba(255, 255, 255, 0.6) 50% 58%, transparent 58% 70%, rgba(255, 255, 255, 0.6) 70% 78%, transparent 78%);
+}
+
+/* Full map (opened by a tap on the minimap). Fitted to the window by Minimap.tsx; closes with ×, a press on the map or
+   the dimmed backdrop, or Escape. Above the HUD and the career and garage panels. */
+.full-map {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+  background: rgba(4, 6, 9, 0.72);
+  touch-action: none;
+  user-select: none;
+}
+
+.full-map-panel {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 8px;
+  background: #11151b;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+}
+
+.full-map-bar {
+  box-sizing: border-box;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 12px;
+  background: rgba(10, 12, 16, 0.9);
+  color: #e9edf2;
+  font: 13px system-ui, sans-serif;
+}
+
+.full-map-close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e9edf2;
+  font: 20px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.full-map-canvas {
+  display: block;
+  cursor: pointer;
+}
+
+.full-map-hint {
+  box-sizing: border-box;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  color: #9aa3ad;
+  font: 11px system-ui, sans-serif;
 }
 
 /* Race UI (Part 6). Compact: one card or one strip at a time, plus a short toast. Keys are shown on each button. */
 .race-layer {
   position: fixed;
   inset: 0;
+  z-index: 15;
   pointer-events: none;
   color: #ffffff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
@@ -301,14 +414,15 @@ canvas {
 .race-layer .hud-button,
 .race-layer .race-card,
 .race-layer .race-countdown,
-.race-layer .race-strip {
+.race-layer .race-strip-row {
   pointer-events: auto;
 }
 
 .race-card {
   position: fixed;
-  top: 84px;
-  right: 20px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   width: 300px;
   padding: 14px 16px;
   border-radius: 8px;
@@ -419,24 +533,34 @@ canvas {
 .race-strip {
   position: fixed;
   top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 300px;
+  right: 140px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   gap: 6px;
 }
 
 .race-strip-row {
   display: flex;
+  flex-wrap: nowrap;
+  justify-content: center;
+  align-self: center;
   align-items: center;
+  max-width: 100%;
   gap: 12px;
-  padding: 6px 12px;
+  padding: 4px 12px;
   border-radius: 6px;
   background: rgba(12, 16, 22, 0.78);
   font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.race-strip-row .race-next {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .race-timer {
@@ -450,10 +574,83 @@ canvas {
   font-size: 16px;
 }
 
-.race-paused {
-  padding: 2px 8px;
+.race-state {
+  padding: 1px 7px;
   border-radius: 4px;
-  background: rgba(235, 87, 87, 0.85);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: rgba(126, 231, 135, 0.9);
+  color: #111111;
+}
+
+.race-state-paused {
+  background: rgba(235, 87, 87, 0.9);
+  color: #ffffff;
+}
+
+.race-state-finished {
+  background: #ffb703;
+}
+
+.race-place small,
+.race-checkpoints b {
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.race-checkpoints {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.race-pip {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid #ffffff;
+}
+
+.race-pip-done {
+  background: #7ee787;
+  border-color: #7ee787;
+}
+
+.race-pip-current {
+  background: #ffb703;
+  border-color: #ffb703;
+}
+
+.race-flash {
+  position: fixed;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 6px;
+  border-left: 3px solid #7ee787;
+  background: rgba(12, 16, 22, 0.86);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  animation: race-flash-in 180ms ease-out;
+}
+
+.race-flash-finished {
+  border-left-color: #ffb703;
+}
+
+@keyframes race-flash-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .race-flash {
+    animation: none;
+  }
 }
 
 .race-limit,
@@ -464,6 +661,7 @@ canvas {
 }
 
 .race-notices {
+  align-self: center;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -476,6 +674,15 @@ canvas {
   border-radius: 4px;
   background: rgba(12, 16, 22, 0.7);
   margin-top: 4px;
+}
+
+.race-result {
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+}
+
+body:has(.race-strip) .career-prompt {
+  display: none;
 }
 
 .race-standings {
@@ -1601,4 +1808,434 @@ canvas {
   background: rgba(245, 197, 66, 0.08);
   font-style: italic;
   line-height: 1.45;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------------
+ * Touch and mobile layout. Everything below is either global gesture hygiene or applies only to a coarse primary
+ * pointer (a finger), so the desktop layout is unchanged. Positions for the touch controls are set inline from
+ * src/ui/touch/touchLayout.ts, which keeps them inside the safe area.
+ * ------------------------------------------------------------------------------------------------------------------- */
+
+/* Gesture hygiene. Scrolling and the rubber band are off on the page. The game stage takes no pan, pinch or double-tap
+   zoom. Buttons skip the double-tap zoom delay. Overlays that scroll (garage, career) keep vertical pan. */
+html,
+body,
+#root {
+  overscroll-behavior: none;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+.game-stage {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.garage-overlay,
+.career-overlay {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+
+/* Touch driving controls (src/ui/touch/TouchControls.tsx). Shown only for a coarse pointer, so this layer is not in the
+   desktop DOM at all. The layer itself takes no touches; each control does. */
+.touch-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch-control,
+.touch-joystick {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+  font: inherit;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.touch-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  background: rgba(12, 16, 22, 0.5);
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  transition: transform 70ms ease-out, background-color 70ms ease-out, border-color 70ms ease-out, color 70ms ease-out;
+}
+
+.touch-control:focus-visible {
+  outline: 3px solid #29d3ff;
+  outline-offset: 3px;
+}
+
+/* Throttle: a circle, amber. Brake: a rounded square, coral. Handbrake: a pill, slate. Each has its own shape, so the
+   pedals are told apart without colour. The pressed state inverts the fill and scales the control down. */
+.touch-throttle {
+  border-radius: 50%;
+  border-color: rgba(255, 209, 102, 0.85);
+}
+
+.touch-throttle.is-pressed {
+  background: #ffd166;
+  border-color: #fff3c4;
+  color: #1a1408;
+  transform: scale(0.95);
+}
+
+.touch-brake {
+  border-radius: 22%;
+  border-color: rgba(255, 107, 107, 0.9);
+}
+
+.touch-brake.is-pressed {
+  background: #ff6b6b;
+  border-color: #ffd0d0;
+  color: #1a0606;
+  transform: scale(0.95);
+}
+
+.touch-handbrake {
+  border-radius: 999px;
+  border-color: rgba(200, 210, 225, 0.85);
+}
+
+.touch-handbrake.is-pressed {
+  background: #c9d2de;
+  border-color: #ffffff;
+  color: #111820;
+  transform: scale(0.95);
+}
+
+.touch-label {
+  font: 800 12px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-shadow: none;
+  pointer-events: none;
+}
+
+.touch-control[aria-disabled='true'] {
+  opacity: 0.45;
+}
+
+/* Joystick: a ring with a dashed inner guide and arrows left and right. The knob follows the finger. */
+.touch-joystick {
+  border-radius: 50%;
+  background: rgba(12, 16, 22, 0.42);
+  border: 2px solid rgba(255, 209, 102, 0.7);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+.touch-joystick::before {
+  content: '';
+  position: absolute;
+  inset: 22%;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+}
+
+.touch-joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44%;
+  height: 44%;
+  border-radius: 50%;
+  background: rgba(255, 209, 102, 0.85);
+  border: 2px solid #fff3c4;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  transform: translate(-50%, -50%);
+  transition: transform 120ms ease-out;
+  pointer-events: none;
+}
+
+.touch-joystick.is-held .touch-joystick-knob {
+  background: #ffd166;
+  transition: none;
+}
+
+.touch-joystick-guide {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font: 700 22px/1 system-ui, sans-serif;
+  color: rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
+.touch-joystick-guide-left {
+  left: 12%;
+}
+
+.touch-joystick-guide-right {
+  right: 12%;
+}
+
+.touch-layer[data-enabled='false'] .touch-joystick {
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .touch-control,
+  .touch-joystick-knob {
+    transition: none;
+  }
+}
+
+/* Coarse primary pointer: move the HUD, launchers, and minimap off the thumb zones (bottom left and bottom right).
+   Portrait stacks the launchers down the right side, and the map sits above the thumb zone. Landscape keeps the
+   launchers at the top right and puts the map at the top centre. */
+@media (pointer: coarse) {
+  .hud-controls {
+    top: calc(12px + env(safe-area-inset-top, 0px));
+    left: calc(12px + env(safe-area-inset-left, 0px));
+  }
+
+  .hud-button {
+    min-width: 44px;
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
+  .hud {
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    bottom: auto;
+    top: calc(58px + env(safe-area-inset-top, 0px));
+    transform: scale(0.82);
+    transform-origin: top left;
+  }
+
+  .hud-info-panel {
+    width: min(440px, calc(100vw - 32px));
+  }
+
+  .presentation-status {
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    bottom: auto;
+    top: calc(228px + env(safe-area-inset-top, 0px));
+    font-size: 11px;
+  }
+
+  .garage-credits {
+    top: calc(56px + env(safe-area-inset-top, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
+  }
+
+  .garage-launch {
+    top: calc(92px + env(safe-area-inset-top, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    max-width: 200px;
+  }
+
+  .garage-launch .hud-button {
+    min-height: 40px;
+  }
+
+  .garage-launch-reason {
+    font-size: 11px;
+  }
+
+  .career-launch {
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    bottom: auto;
+    top: calc(176px + env(safe-area-inset-top, 0px));
+    width: 200px;
+  }
+
+  .race-card {
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    top: 270px;
+    width: min(300px, calc(100vw - 24px));
+  }
+
+  .race-toast {
+    bottom: calc(210px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* The career prompt sits in the band between the minimap and the pedals, so it does not cover the credits or the
+     launcher buttons at the top right. */
+  .career-prompt {
+    top: auto;
+    bottom: calc(220px + env(safe-area-inset-bottom, 0px));
+    /* Narrow phones: the text wraps inside the screen, so the close button is not pushed off the right edge. */
+    box-sizing: border-box;
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    white-space: normal;
+  }
+}
+
+/* Landscape on a phone: the HUD is smaller so the joystick does not sit under the Info button. The presentation line is
+   hidden on short screens (it is a read-out only, and the space is needed for the controls). The race card moves to the
+   top centre under the map. */
+@media (pointer: coarse) and (orientation: landscape) {
+  .hud {
+    top: calc(56px + env(safe-area-inset-top, 0px));
+    transform: scale(0.66);
+  }
+
+  .garage-credits {
+    top: calc(12px + env(safe-area-inset-top, 0px));
+  }
+
+  .garage-launch {
+    top: calc(48px + env(safe-area-inset-top, 0px));
+  }
+
+  .career-launch {
+    top: calc(124px + env(safe-area-inset-top, 0px));
+    width: 180px;
+  }
+
+  .race-card {
+    top: 196px;
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .race-toast {
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (pointer: coarse) and (orientation: portrait) {
+  .race-strip {
+    top: calc(268px + env(safe-area-inset-top, 0px));
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
+  }
+
+  .race-strip-row {
+    flex-wrap: wrap;
+    align-self: stretch;
+    gap: 4px 8px;
+    padding: 4px 8px;
+  }
+
+  body:has(.race-strip, .race-countdown) .presentation-status,
+  body:has(.race-card) .minimap {
+    display: none;
+  }
+
+  .race-flash {
+    top: 336px;
+  }
+
+  body:has(.race-result) .race-flash {
+    top: 298px;
+  }
+
+  .race-card {
+    left: auto;
+    transform: none;
+  }
+
+  .race-standings {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 12px;
+  }
+
+  .race-standings li {
+    padding: 1px 0;
+  }
+
+  .race-result {
+    left: 12px;
+    right: 12px;
+    top: 330px;
+    bottom: 180px;
+    width: auto;
+    background: #0c1016;
+  }
+
+  .race-result .race-actions {
+    position: sticky;
+    bottom: 0;
+    background: #0c1016;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 500px) {
+  .presentation-status {
+    display: none;
+  }
+}
+
+/* Accelerator readout, shown while the car is in the air after a launch. */
+.hud-accelerator {
+  position: absolute;
+  left: 230px;
+  bottom: 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(20, 24, 30, 0.72);
+  color: #f5f7fa;
+  font-size: 12px;
+  pointer-events: none;
+}
+.hud-accelerator-track {
+  position: relative;
+  width: 14px;
+  height: 80px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+.hud-accelerator-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: #f4c542;
+  transition: height 0.1s linear;
+}
+.hud-accelerator-value {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A short driver notice, centred under the top bar (for example, too slow to jump the ramp). */
+.launch-notice {
+  position: fixed;
+  top: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 10px 16px;
+  border: 1px solid #f5b400;
+  border-radius: 6px;
+  background: rgba(17, 20, 26, 0.92);
+  color: #fff;
+  font-weight: 600;
+  pointer-events: none;
 }

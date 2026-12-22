@@ -9,6 +9,24 @@ drivers, and try to outrun the police. It runs in the browser, with no server an
 
 ![Gameplay with the HUD](docs/assets/screenshots/gameplay.png)
 
+## Race maps
+
+Where each career race starts, its checkpoints, and its lap line or finish, on the city map. Every race in these maps
+passes a checkpoint-teleport test: each gate is crossed in order, every lap is completed, and the race finishes on its
+last gate. A skipped checkpoint stops the race from finishing.
+
+**Division 1: Street Origins**
+
+![Division 1 race map](docs/assets/maps/division-1-races.png)
+
+**Division 2: Urban Syndicate**
+
+![Division 2 race map](docs/assets/maps/division-2-races.png)
+
+**Division 3: Highway Collective**
+
+![Division 3 race map](docs/assets/maps/division-3-races.png)
+
 > **Status: development preview.** Some systems are complete and tested. Others are planned and not built. See
 > [Known limitations](#known-limitations).
 
@@ -19,59 +37,16 @@ drivers, and try to outrun the police. It runs in the browser, with no server an
 - **Open world.** The default world loops at its edges (`?world=loop`). A finite city is also available (`?world=city`).
   Roads have four 3.6 m lanes.
 - **Traffic and rivals.** Traffic cars and rival drivers share the roads.
-- **Races.** Free-roam races with checkpoints. Every race is a field of six: the player and five rivals. The player starts
-  last on the grid, and rivals go faster the further up the order they are. In a race, rivals drive at 2.5 times
-  their event pace. Places 5 and 6 pay nothing. The Clock Run is the
-  one solo race, so it is outside the six-racer rule. A race start needs confirmation.
-- **Career.** Race progression. Divisions 1 and 2 are populated (Division 2 adds traffic on the route). Divisions 3 to 5 are planned only.
-- **Police pursuit.** The police detect the car, pursue it, and lose it after an escape and a cooldown. Pursuing police
-  ignore the normal traffic rules and aim just behind the car. A bust needs contact in range while the car is nearly
-  stopped for 2.5 s; a tag alone does not bust. A ram locks driving for 1.5 s and brakes the car to a stop, so a rammed car
-  can be held. A bust sends the car back to the spawn and takes 40% of your credits. During a pursuit, police drive at
-  2.5 times their normal pursuit speed.
-- **Garage.** Buy from 32 catalogue cars with credits (20 original, 12 ground cars added in the first fleet tranche; flyers are not yet purchasable), upgrade in tiers, change the paint, and choose the car you drive.
+- **Races.** Free-roam races with checkpoints. A race start needs confirmation.
+- **Career.** Race progression. Division 1 is populated. Divisions 2 to 5 are planned only.
+- **Police pursuit.** The police detect the car, pursue it, and lose it after an escape and a cooldown.
+- **Garage.** Buy from 20 catalogue cars with credits, upgrade in tiers, change the paint, and choose the car you drive.
   Some cars need a career rank before they can be bought. Cars cannot be sold.
 - **Minimap.** Shows the route to the next checkpoint or destination.
-- **Settings.** Time of day, weather, and a quality setting (keys `N`, `M`, and `U`). Time of day and weather change
-  by themselves every 5 minutes, at random, while they are on the automatic cycle (key `L` turns it on or off). Setting
-  either one by hand (`N` or `M`) stops that part's cycle, so your choice stays until you change it. The home page and the
-  game share the same environment, and the HUD shows whether it is Auto or Manual.
+- **Settings.** Time of day, weather, and a quality setting (keys `N`, `M`, and `U`).
 - **Front page.** The ETERNIX front page has the garage showroom, and a loader that checks real readiness before it opens
   the game.
 - **Confirmations.** Leaving the game and buying anything in the garage both ask first.
-
-## Maps and race locations
-
-The default world is the loop city: a 2.8 km square that wraps at its edges, so a car that leaves one side arrives on the
-other. Division 1 (Street Origins) and Division 2 (Urban Syndicate) are both raced on this map. The hillside district
-has real elevation, with a maximum road grade of 8 percent. In the maps, its streets are shaded from tan (low) to brown
-(high).
-
-Each division has its own map. Grey streets are the whole city. Coloured routes are the races: each one drives the
-streets drawn, in order, and the number on its start marker matches the table below.
-
-**Division 1: Street Origins**
-
-![Division 1 race routes, numbered 1 to 5](docs/assets/maps/division1_tracks.png)
-
-**Division 2: Urban Syndicate**
-
-![Division 2 race routes, numbered 6 to 9](docs/assets/maps/division2_tracks.png)
-
-| # | Division | Race | Type | Length | Area | Notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 1. Street Origins | Harbour Warm-Up | Sprint | 3.2 km | Harbour Front | Opening race of the Street Origins Cup. |
-| 2 | 1. Street Origins | Block Laps | Circuit | 2.0 km a lap, 2 laps | Westgate Block | One local racer. |
-| 3 | 1. Street Origins | Checkpoint Run | Sprint | 3.4 km | West Edge | Checkpoints and finish in 240 s. |
-| 4 | 1. Street Origins | Clock Run | Sprint | 3.4 km | North Country Road | Solo time trial, no rivals. |
-| 5 | 1. Street Origins | Mara Quill: Dock Run | Sprint | 3.2 km | Westgate Row | Rival challenge (Mara Quill). |
-| 6 | 2. Urban Syndicate | Warehouse Circuit | Circuit | 2.0 km a lap, 2 laps | South Hillside Block | Traffic on the road. |
-| 7 | 2. Urban Syndicate | Seam Run | Sprint | 2.6 km | Seam Street | Crosses the loop seam. Traffic on the road. |
-| 8 | 2. Urban Syndicate | Tight Corners | Sprint | 2.7 km | Tight Corner Row | Checkpoints and finish in 210 s, traffic on the road. |
-| 9 | 2. Urban Syndicate | Ren Adair: Syndicate Circuit | Circuit | 2.0 km a lap, 2 laps | Syndicate Quarter | Rival challenge (Ren Adair), traffic on the road. |
-
-Lengths are the route length on the lane graph. A circuit's length is one lap. A race appears on the map only when it is
-unlocked, and Division 1 races are removed when Division 1 is complete.
 
 ## Technology
 
@@ -124,8 +99,8 @@ More detail is in [docs/development/SETUP.md](docs/development/SETUP.md).
 
 ## Deployment
 
-The game is a static site, and it is set up for GitHub Pages. The workflow in `.github/workflows/deploy-pages.yml` runs `npm run check` (typecheck, lint, tests, and the production
-build) and publishes `dist/` only if that passes, when changes are pushed to `main`. The repository owner must first set **Settings > Pages > Source** to
+The game is a static site, and it is set up for GitHub Pages. The workflow in `.github/workflows/deploy-pages.yml` publishes
+`dist/` when changes are pushed to `main`. The repository owner must first set **Settings > Pages > Source** to
 **GitHub Actions**. See [docs/deployment/GITHUB_PAGES.md](docs/deployment/GITHUB_PAGES.md).
 
 ## Controls
@@ -144,9 +119,8 @@ These are the controls in the game. The Info panel in the game and on the front 
 | `Q` | Cancel a race start |
 | `V` | Open the garage |
 | `C` | Open the career |
-| `N` | Set the time of day by hand (stops the automatic time cycle) |
-| `M` | Set the weather by hand (stops the automatic weather cycle) |
-| `L` | Turn the automatic time and weather cycle on or off |
+| `N` | Change the time of day |
+| `M` | Change the weather |
 | `U` | Change the quality setting |
 | `Shift` + `` ` `` | Show or hide the diagnostics panel |
 
@@ -188,7 +162,7 @@ The architecture overview is in [docs/architecture/OVERVIEW.md](docs/architectur
 ## Known limitations
 
 - **Keyboard only.** There is no touch or gamepad input. A phone or tablet cannot drive the car.
-- **Career.** Divisions 3 to 5 are planned, not built. Division 2 is built.
+- **Career.** Divisions 2 to 5 are planned, not built.
 - **Garage.** Cars cannot be sold.
 - **Front page.** The car on the front page is the same procedural model for every save.
 - **Driving model.** The handling is tuned for playability. It is not a realistic physics simulation.

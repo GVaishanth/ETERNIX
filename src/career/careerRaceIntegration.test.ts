@@ -3,7 +3,7 @@
  * reports one official result per attempt, and the career hub gate refuses the hub while a race or pursuit is on.
  */
 import { describe, expect, it } from 'vitest';
-import { buildCityNetwork } from '../world/city/cityNetwork';
+import { buildLoopCityNetwork } from '../world/city/cityNetwork';
 import { buildLaneGraph, type LaneGraph } from '../traffic/laneGraph';
 import { buildRaceRoute, type RaceRoute } from '../race/raceRoute';
 import { RaceDirector, type RaceResult } from '../race/raceDirector';
@@ -11,7 +11,7 @@ import { RewardLedger } from '../race/rewards';
 import { CAREER_RACE_EVENTS } from './careerRaces';
 import { evaluateCareerHubGate } from './careerHubGate';
 
-const graph: LaneGraph = buildLaneGraph(buildCityNetwork());
+const graph: LaneGraph = buildLaneGraph(buildLoopCityNetwork());
 
 function directorFor(raceId: string, onResult: ((result: RaceResult) => void) | null = null) {
   const event = CAREER_RACE_EVENTS.find((candidate) => candidate.id === raceId);

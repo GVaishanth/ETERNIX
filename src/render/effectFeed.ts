@@ -12,6 +12,8 @@ export interface EffectFeed {
   handbrake: boolean;
   throttle: number;
   wheelSpin: number;
+  /** True while the car is on an underground road. Rain is not drawn or played indoors. */
+  underground: boolean;
 }
 
 export const effectFeed: EffectFeed = {
@@ -24,4 +26,5 @@ export const effectFeed: EffectFeed = {
   handbrake: false,
   throttle: 0,
   wheelSpin: 0,
+  underground: false,
 };

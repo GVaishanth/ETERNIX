@@ -8,6 +8,7 @@ import { useEnvironmentStore } from '../state/environmentStore';
 import { useQualityStore } from '../state/qualityStore';
 import { applyAsphaltWetness } from './surfaceRegistry';
 import { RainField } from './rainField';
+import { effectFeed } from './effectFeed';
 
 /*
  * Lighting, fog, sky, and rain for the gameplay world (Part 10). It owns the scene's lights and fog, so there is one set.
@@ -59,7 +60,9 @@ export function Environment() {
       sunRef.current.intensity = l.sunIntensity;
     }
     applyAsphaltWetness(l.wetness);
-    rainField.update(state.camera.position, state.clock.elapsedTime, l.wetness, streakBudget);
+    // No rain indoors: the car is on the tunnel road, or the camera is inside the bore (set by the render loop). The road stays wet.
+    const rainWetness = effectFeed.underground ? 0 : l.wetness;
+    rainField.update(state.camera.position, state.clock.elapsedTime, rainWetness, streakBudget);
   });
 
   return (

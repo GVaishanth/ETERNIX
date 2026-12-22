@@ -1,4 +1,4 @@
-import { findShortestLanePath } from '../traffic/lanePlanner';
+import { shortestFreeRoute } from './navigationFreeRoute';
 import { laneSample, nearestOnLane, type LaneGraph, type LanePath } from '../traffic/laneGraph';
 import { wrapDelta, wrapToBase } from '../world/wrap/worldWrap';
 
@@ -18,6 +18,8 @@ const START_CANDIDATE_METERS = 2;
 export interface NavigationPoint {
   readonly x: number;
   readonly z: number;
+  /** Height of the lane centreline at this point, metres. Absent (the car's own point) means ground. Only the ribbon reads it. */
+  readonly y?: number;
 }
 
 export interface NavigationGoal {
@@ -86,49 +88,26 @@ export function routeMeters(graph: LaneGraph, laneIds: readonly string[], start:
 }
 
 /**
- * Lanes to a goal from a start lane, the shortest by metres. A goal behind the start on the same lane is reached by
- * going round through a successor, because the lane itself only runs forward.
+ * The start candidate with the shortest route (in metres) to the goal, in either travel direction (traffic direction
+ * is ignored), or null when none reaches it.
  */
-function routeLaneIds(graph: LaneGraph, start: LaneHit, goal: NavigationGoal): string[] | null {
-  if (start.laneId !== goal.laneId || start.s <= goal.s) {
-    return findShortestLanePath(graph, start.laneId, goal.laneId);
-  }
-  const lane = graph.byId.get(start.laneId);
-  if (!lane) return null;
-  let best: string[] | null = null;
-  let bestMetres = Number.POSITIVE_INFINITY;
-  for (const next of lane.successorIds) {
-    const tail = findShortestLanePath(graph, next, goal.laneId);
-    if (tail === null) continue;
-    const laneIds = [start.laneId, ...tail];
-    const metres = routeMeters(graph, laneIds, start, goal);
-    if (metres < bestMetres) {
-      best = laneIds;
-      bestMetres = metres;
-    }
-  }
-  return best;
-}
-
-/** The start candidate with the shortest route (in metres) to the goal, or null when none reaches it. */
-function bestStart(graph: LaneGraph, hits: readonly LaneHit[], goal: NavigationGoal): { start: LaneHit; laneIds: string[] } | null {
-  let chosen: { start: LaneHit; laneIds: string[]; metres: number } | null = null;
+function bestStart(graph: LaneGraph, hits: readonly LaneHit[], goal: NavigationGoal): { start: LaneHit; laneIds: string[]; forwards: boolean[] } | null {
+  let chosen: { start: LaneHit; laneIds: string[]; forwards: boolean[]; metres: number } | null = null;
   for (const start of hits) {
-    const laneIds = routeLaneIds(graph, start, goal);
-    if (laneIds === null) continue;
-    const metres = routeMeters(graph, laneIds, start, goal);
-    if (chosen === null || metres < chosen.metres) chosen = { start, laneIds, metres };
+    const route = shortestFreeRoute(graph, { laneId: start.laneId, s: start.s }, { laneId: goal.laneId, s: goal.s });
+    if (route === null) continue;
+    if (chosen === null || route.metres < chosen.metres) chosen = { start, laneIds: route.laneIds, forwards: route.forwards, metres: route.metres };
   }
-  return chosen === null ? null : { start: chosen.start, laneIds: chosen.laneIds };
+  return chosen === null ? null : { start: chosen.start, laneIds: chosen.laneIds, forwards: chosen.forwards };
 }
 
+/** Samples a lane from `from` to `to` metres, in either direction (a wrong-way lane runs from its end toward its start). */
 function appendLaneSamples(out: NavigationPoint[], lane: LanePath, from: number, to: number): void {
   const span = to - from;
-  if (span < 0) return;
-  const steps = Math.max(1, Math.ceil(span / NAVIGATION_SAMPLE_METERS));
+  const steps = Math.max(1, Math.ceil(Math.abs(span) / NAVIGATION_SAMPLE_METERS));
   for (let k = 0; k <= steps; k += 1) {
     const pose = laneSample(lane, from + (span * k) / steps);
-    out.push({ x: pose.x, z: pose.z });
+    out.push({ x: pose.x, z: pose.z, y: pose.y });
   }
 }
 
@@ -158,20 +137,24 @@ export function buildNavigationRoute(
   }
   if (chosen === null) return null;
 
-  const { start, laneIds } = chosen;
+  const { start, laneIds, forwards } = chosen;
   const basePoints: NavigationPoint[] = [];
   for (let i = 0; i < laneIds.length; i += 1) {
     const laneId = laneIds[i];
     const lane = laneId === undefined ? undefined : graph.byId.get(laneId);
     if (lane === undefined) return null;
-    const from = i === 0 ? start.s : 0;
-    const to = i === laneIds.length - 1 ? goal.s : lane.lengthMeters;
+    const forward = forwards[i] ?? true;
+    const last = i === laneIds.length - 1;
+    const from = i === 0 ? start.s : forward ? 0 : lane.lengthMeters;
+    const to = last ? goal.s : forward ? lane.lengthMeters : 0;
     appendLaneSamples(basePoints, lane, from, to);
   }
 
   // Unwrap from the car's logical position: each step adds the short way round the period.
-  const points: NavigationPoint[] = [{ x: car.x, z: car.z }];
-  let logical: NavigationPoint = { x: car.x, z: car.z };
+  // The car's own point takes the height of the first lane point, so the route starts at the road it is on.
+  const startY = basePoints[0]?.y;
+  const points: NavigationPoint[] = [{ x: car.x, z: car.z, y: startY }];
+  let logical: NavigationPoint = { x: car.x, z: car.z, y: startY };
   let previous = base;
   for (const point of basePoints) {
     if (periodMeters === null) {
@@ -180,6 +163,7 @@ export function buildNavigationRoute(
       logical = {
         x: logical.x + wrapDelta(previous.x, point.x, periodMeters),
         z: logical.z + wrapDelta(previous.z, point.z, periodMeters),
+        y: point.y,
       };
     }
     previous = point;

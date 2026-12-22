@@ -12,6 +12,8 @@ import {
   type DistrictId,
 } from '../world/city/cityLayout';
 import { baseImage, imageNear } from '../world/wrap/worldWrap';
+import { POND_RIM_RADIUS_M, POND_SITES, POND_WATER_RADIUS_M } from '../world/city/pondLayout';
+import { TUNNEL_BORE_RADIUS_METERS, tunnelSpan } from '../world/city/tunnelBore';
 
 /*
  * Minimap model (Part 5, extended in the streaming phase). Built from the logical road network and the city layout, so
@@ -61,6 +63,21 @@ export interface MinimapLandmark {
   z: number;
 }
 
+/** The Division 3 pond: its water (blue) and its bank (the rim, drawn around the water). Metres. */
+export interface MinimapPond {
+  centre: MinimapPoint;
+  waterRadiusM: number;
+  rimRadiusM: number;
+}
+
+/** The mountain tunnel: a straight bore along x at height zc, from x0 to x1, with the bore's radius. Metres. */
+export interface MinimapTunnel {
+  x0: number;
+  x1: number;
+  z: number;
+  radiusM: number;
+}
+
 export interface MinimapBounds {
   minX: number;
   maxX: number;
@@ -76,6 +93,11 @@ export interface MinimapModel {
   junctions: MinimapJunction[];
   districts: MinimapDistrict[];
   landmarks: MinimapLandmark[];
+  /** The first pond (the original Division 3 pond). Kept for code that names one pond. */
+  pond: MinimapPond;
+  /** Every pond. The minimap draws all of them. */
+  ponds: MinimapPond[];
+  tunnels: MinimapTunnel[];
 }
 
 /** Derives the map from the logical network: segment centrelines and junction footprints, not from meshes. */
@@ -115,7 +137,15 @@ export function buildMinimapModel(network: RoadNetwork): MinimapModel {
   }
 
   const landmarks = CITY_LANDMARKS.map((landmark) => ({ id: landmark.id, label: landmark.label, x: landmark.position.x, z: landmark.position.z }));
-  return { bounds: minimapBounds(network), centre: { x: 0, z: 0 }, streets, junctions, districts, landmarks };
+  const ponds: MinimapPond[] = POND_SITES.map((site) => ({
+    centre: { x: site.x, z: site.z },
+    waterRadiusM: POND_WATER_RADIUS_M,
+    rimRadiusM: POND_RIM_RADIUS_M,
+  }));
+  const pond = ponds[0]!;
+  const span = tunnelSpan();
+  const tunnels: MinimapTunnel[] = [{ x0: span.x0, x1: span.x1, z: span.zc, radiusM: TUNNEL_BORE_RADIUS_METERS }];
+  return { bounds: minimapBounds(network), centre: { x: 0, z: 0 }, streets, junctions, districts, landmarks, pond, ponds, tunnels };
 }
 
 /**

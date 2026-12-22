@@ -1,4 +1,4 @@
-import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, TorusGeometry, type BufferGeometry } from 'three';
+import { BoxGeometry, CylinderGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, TorusGeometry, Vector3, type BufferGeometry } from 'three';
 import { RACE_CONFIG } from '../config/raceConfig';
 import type { RaceState } from '../race/raceTypes';
 import type { RaceRoute } from '../race/raceRoute';
@@ -6,11 +6,37 @@ import { setRaceActiveMarks, setRaceEventMarkers, setRaceEventVisibility } from 
 import type { RoadElevation } from '../world/roadElevation';
 import { imageNear } from '../world/wrap/worldWrap';
 
+/** The DEV read-out of the race visuals (Stage 30). Scene space is the mirrored root's child space; world is after it. */
+export interface RaceVisualReadout {
+  gate: {
+    visible: boolean;
+    simX: number;
+    simZ: number;
+    yaw: number;
+    /** The gate's lane height from the route (RaceGateDef.heightMeters), the value the bar is placed at. */
+    heightMeters: number;
+    barY: number;
+    barWorldY: number;
+    barWorldZ: number;
+    /** What the bar would read with no hint, for comparison only. */
+    hintFreeRoadY: number;
+  } | null;
+  markers: Array<{
+    eventIndex: number;
+    visible: boolean;
+    simX: number;
+    simZ: number;
+    markerY: number;
+    markerWorldY: number;
+    hintFreeRoadY: number;
+  }>;
+}
+
 /** The part of the race controller the markers read. A controller satisfies it, and a test can pass a plain object. */
 export interface RaceMarkSource {
   readonly phase: RaceState;
   activeIndex(): number;
-  nextGatePose(out: { x: number; z: number; yaw: number }): boolean;
+  nextGatePose(out: { x: number; z: number; yaw: number; heightMeters: number }): boolean;
   /** Whether the route at this index is shown. Optional: a source without it shows every event. */
   routeVisible?(index: number): boolean;
 }
@@ -39,9 +65,12 @@ export class RaceVisualPool {
   readonly root = new Group();
   private readonly markers: Group[] = [];
   private readonly gateBar: Mesh;
+  /** DEV only (Stage 31): a QA outline beside the bar. A separate object, so the gate mesh and its material are untouched. */
+  private outline: LineSegments | null = null;
+  private outlineOn = false;
   private readonly geometries: BufferGeometry[] = [];
   private readonly materials: MeshStandardMaterial[] = [];
-  private readonly gateScratch = { x: 0, z: 0, yaw: 0 };
+  private readonly gateScratch = { x: 0, z: 0, yaw: 0, heightMeters: 0 };
   /** Base-domain marker positions, so each frame can place a marker at the image nearest the view. */
   private readonly markerBase: Array<{ x: number; z: number; yaw: number }> = [];
   /** Road height under the markers and the gate. Null (a flat or empty city) keeps them at height zero. */
@@ -111,14 +140,72 @@ export class RaceVisualPool {
       // Heading is the lane's travel direction, so a bar rotated by it lies across the road.
       const gx = imageNear(view.x, this.gateScratch.x, view.period);
       const gz = imageNear(view.z, this.gateScratch.z, view.period);
-      this.gateBar.position.set(gx, this.groundY(gx, gz, this.gateScratch.yaw), gz);
+      // The gate's own lane height is the hint, so a gate over a stacked road reads its own deck, not the road beneath.
+      this.gateBar.position.set(gx, this.groundY(gx, gz, this.gateScratch.yaw, this.gateScratch.heightMeters), gz);
       this.gateBar.rotation.set(0, this.gateScratch.yaw, 0);
+    }
+    if (this.outline) {
+      this.outline.visible = this.outlineOn && hasGate;
+      this.outline.position.copy(this.gateBar.position);
+      this.outline.rotation.copy(this.gateBar.rotation);
     }
   }
 
-  /** Height of the road at (x, z) for a car with this yaw. Zero when there is no road in reach. */
-  private groundY(x: number, z: number, yaw: number): number {
-    return this.elevation?.surfaceAt(x, z, yaw)?.heightMeters ?? 0;
+  /** DEV only (Stage 31). Shows or hides a magenta outline around the drawn gate bar. Does not change the bar itself. */
+  setDiagnosticOutline(on: boolean): void {
+    this.outlineOn = on;
+    if (on && !this.outline) {
+      const material = new LineBasicMaterial({ color: 0xff00ff });
+      const geometry = new EdgesGeometry(this.gateBar.geometry);
+      this.outline = new LineSegments(geometry, material);
+      this.outline.name = 'RaceNextGateQaOutline';
+      this.outline.renderOrder = 999;
+      this.root.add(this.outline);
+    }
+  }
+
+  /**
+   * DEV read-out for browser checks (Stage 30). Read only: the next-gate bar and each marker, with the scene height and
+   * the world position, and the hint-free road height at the same point for comparison. Not used by gameplay.
+   */
+  readout(): RaceVisualReadout {
+    const gateWorld = new Vector3();
+    this.gateBar.getWorldPosition(gateWorld);
+    const g = this.gateScratch;
+    const gate = {
+      visible: this.gateBar.visible,
+      simX: g.x,
+      simZ: g.z,
+      yaw: g.yaw,
+      heightMeters: g.heightMeters,
+      barY: this.gateBar.position.y,
+      barWorldY: gateWorld.y,
+      barWorldZ: gateWorld.z,
+      hintFreeRoadY: this.elevation?.surfaceAt(g.x, g.z, g.yaw)?.heightMeters ?? 0,
+    };
+    const markers = this.markers.map((marker, i) => {
+      const base = this.markerBase[i];
+      const world = new Vector3();
+      marker.getWorldPosition(world);
+      return {
+        eventIndex: i,
+        visible: marker.visible,
+        simX: base?.x ?? 0,
+        simZ: base?.z ?? 0,
+        markerY: marker.position.y,
+        markerWorldY: world.y,
+        hintFreeRoadY: base ? (this.elevation?.surfaceAt(base.x, base.z, base.yaw)?.heightMeters ?? 0) : 0,
+      };
+    });
+    return { gate, markers };
+  }
+
+  /**
+   * Height of the road at (x, z) for a car with this yaw. The optional hint is the height of the lane the point belongs
+   * to, which picks that lane where roads stack. Zero when there is no road in reach.
+   */
+  private groundY(x: number, z: number, yaw: number, hintHeightMeters?: number): number {
+    return this.elevation?.surfaceAt(x, z, yaw, hintHeightMeters)?.heightMeters ?? 0;
   }
 
   /**
@@ -138,6 +225,10 @@ export class RaceVisualPool {
   dispose(): void {
     for (const geometry of this.geometries) geometry.dispose();
     for (const material of this.materials) material.dispose();
+    if (this.outline) {
+      this.outline.geometry.dispose();
+      (this.outline.material as LineBasicMaterial).dispose();
+    }
     setRaceEventMarkers([]);
     setRaceActiveMarks(null, null);
   }

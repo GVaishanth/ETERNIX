@@ -242,12 +242,12 @@ describe('wrapIndex: lattice indices', () => {
 });
 
 describe('the wrap geometry, derived from the config and the city layout', () => {
-  it('is a 2800 m period of seven 400 m chunks, on chunks -3 to 3', () => {
+  it('is a 6000 m period of fifteen 400 m chunks, on chunks -4 to 10', () => {
     const g = currentWrapGeometry();
-    expect(g.periodMeters).toBe(2800);
+    expect(g.periodMeters).toBe(6000);
     expect(g.chunkSizeMeters).toBe(400);
-    expect(g.chunkCount).toBe(7);
-    expect(g.chunkMin).toBe(-3);
+    expect(g.chunkCount).toBe(15);
+    expect(g.chunkMin).toBe(-4);
     expect(validateWrapGeometry(g)).toEqual([]);
   });
 
@@ -261,7 +261,7 @@ describe('the wrap geometry, derived from the config and the city layout', () =>
     expect(WORLD_STREAMING_CONFIG.chunkSizeMeters).toBe(currentWrapGeometry().chunkSizeMeters);
   });
 
-  it('the populated cells own exactly the chunks -3 to 3', () => {
+  it('the populated cells own exactly the chunks -4 to 10', () => {
     const kx = new Set<number>();
     const kz = new Set<number>();
     for (let i = CITY_CELL_INDEX_MIN; i <= CITY_CELL_INDEX_MAX; i += 1) {
@@ -272,21 +272,23 @@ describe('the wrap geometry, derived from the config and the city layout', () =>
         kz.add(chunk.kz);
       }
     }
-    expect([...kx].sort((a, b) => a - b)).toEqual([-3, -2, -1, 0, 1, 2, 3]);
-    expect([...kz].sort((a, b) => a - b)).toEqual([-3, -2, -1, 0, 1, 2, 3]);
+    const range = [-4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    expect([...kx].sort((a, b) => a - b)).toEqual(range);
+    expect([...kz].sort((a, b) => a - b)).toEqual(range);
   });
 
   it('wraps a chunk index so that the east seam and the west seam name the same chunk', () => {
     const g = currentWrapGeometry();
-    // At 2800 m the seam is at x = 1600 = -1200. 1700 and -1100 are the same place, so are -1300 and 1500.
-    expect(wrappedChunkOf(1700, 0, g)).toEqual(wrappedChunkOf(-1100, 0, g));
-    expect(wrappedChunkOf(-1300, 0, g)).toEqual(wrappedChunkOf(1500, 0, g));
+    // At 6000 m the base domain is [-1600, 4400), so the seam is at x = 4400 = -1600. 4500 and -1500 are the same place,
+    // and so are -1700 and 4300.
+    expect(wrappedChunkOf(4500, 0, g)).toEqual(wrappedChunkOf(-1500, 0, g));
+    expect(wrappedChunkOf(-1700, 0, g)).toEqual(wrappedChunkOf(4300, 0, g));
   });
 
   it('reports invalid geometry: a period that is not a whole number of chunks, or a wrong chunk count', () => {
-    expect(validateWrapGeometry({ periodMeters: 2500, chunkSizeMeters: 400, chunkMin: -3, chunkCount: 6 }).length).toBeGreaterThan(0);
-    expect(validateWrapGeometry({ periodMeters: 2800, chunkSizeMeters: 400, chunkMin: -3, chunkCount: 6 }).length).toBeGreaterThan(0);
-    expect(validateWrapGeometry({ periodMeters: Number.NaN, chunkSizeMeters: 400, chunkMin: -3, chunkCount: 6 }).length).toBeGreaterThan(0);
+    expect(validateWrapGeometry({ periodMeters: 2500, chunkSizeMeters: 400, chunkMin: -4, chunkCount: 6 }).length).toBeGreaterThan(0);
+    expect(validateWrapGeometry({ periodMeters: 6000, chunkSizeMeters: 400, chunkMin: -4, chunkCount: 6 }).length).toBeGreaterThan(0);
+    expect(validateWrapGeometry({ periodMeters: Number.NaN, chunkSizeMeters: 400, chunkMin: -4, chunkCount: 6 }).length).toBeGreaterThan(0);
   });
 });
 
@@ -313,12 +315,12 @@ describe('imageNear and baseImage: the images used by traffic and the render', (
 
   it('maps any value into the lattice-aligned base domain [origin, origin + period), at the loop period', () => {
     const origin = WORLD_WRAP_CONFIG.baseOriginMeters;
-    expect(origin).toBe(-1200);
+    expect(origin).toBe(-1600);
     expect(baseImage(0, P_LOOP)).toBeCloseTo(0, 9);
     expect(baseImage(1599, P_LOOP)).toBeCloseTo(1599, 9);
-    expect(baseImage(1601, P_LOOP)).toBeCloseTo(-1199, 9);
-    expect(baseImage(-1201, P_LOOP)).toBeCloseTo(1599, 9);
-    expect(baseImage(3605, P_LOOP)).toBeCloseTo(805, 9);
+    expect(baseImage(4401, P_LOOP)).toBeCloseTo(-1599, 9);
+    expect(baseImage(-1601, P_LOOP)).toBeCloseTo(4399, 9);
+    expect(baseImage(3605, P_LOOP)).toBeCloseTo(3605, 9);
     const lower = baseImage(origin, P_LOOP);
     expect(lower).toBeGreaterThanOrEqual(origin);
     expect(lower).toBeLessThan(origin + P_LOOP);

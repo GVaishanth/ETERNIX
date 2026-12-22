@@ -76,8 +76,11 @@ export class NavigationVisuals {
   }
 }
 
-/** Two triangles per segment, a strip of width 2 x ROUTE_HALF_WIDTH_METERS on the ground. */
-function ribbonPositions(route: NavigationRoute): Float32Array {
+/*
+ * Two triangles per segment, a strip of width 2 x ROUTE_HALF_WIDTH_METERS. Each end sits at its own route point's height
+ * (the lane's), so a route on an overpass or the mountain road is drawn on that road, not on the ground below it.
+ */
+export function ribbonPositions(route: NavigationRoute): Float32Array {
   const points = route.points;
   const values: number[] = [];
   for (let i = 1; i < points.length; i += 1) {
@@ -88,11 +91,12 @@ function ribbonPositions(route: NavigationRoute): Float32Array {
     if (length < 1e-6) continue;
     const nx = (-(b.z - a.z) / length) * ROUTE_HALF_WIDTH_METERS;
     const nz = ((b.x - a.x) / length) * ROUTE_HALF_WIDTH_METERS;
-    const y = ROUTE_Y_METERS;
-    const a1 = [a.x + nx, y, a.z + nz];
-    const a2 = [a.x - nx, y, a.z - nz];
-    const b1 = [b.x + nx, y, b.z + nz];
-    const b2 = [b.x - nx, y, b.z - nz];
+    const ya = (a.y ?? 0) + ROUTE_Y_METERS;
+    const yb = (b.y ?? 0) + ROUTE_Y_METERS;
+    const a1 = [a.x + nx, ya, a.z + nz];
+    const a2 = [a.x - nx, ya, a.z - nz];
+    const b1 = [b.x + nx, yb, b.z + nz];
+    const b2 = [b.x - nx, yb, b.z - nz];
     values.push(...a1, ...a2, ...b1, ...a2, ...b2, ...b1);
   }
   return new Float32Array(values);

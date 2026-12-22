@@ -355,6 +355,11 @@ export interface EventView {
 
 /** An event's status. Nothing is unlocked before the career starts. Completed events stay completed. */
 export function eventStatus(event: CareerEventDefinition, profile: ProfileState): EventView {
+  if (event.anytime) {
+    // Open races: always playable, before and after the career starts. Completion still records the finish.
+    if (profile.career.completedEvents.includes(event.id)) return { status: 'completed', reasons: [] };
+    return { status: 'available', reasons: [] };
+  }
   if (!profile.career.started) return { status: 'locked', reasons: ['Start your career in the career hub first.'] };
   if (profile.career.completedEvents.includes(event.id)) return { status: 'completed', reasons: [] };
   const reasons = prerequisiteReasons(event.prerequisites, profile);
@@ -364,11 +369,13 @@ export function eventStatus(event: CareerEventDefinition, profile: ProfileState)
 /**
  * Whether a race is on the map and in the world. Free-roam races are not career events, so they are always shown.
  * A career race is shown once it is unlocked (available or completed). It is hidden again once its division is
- * complete, if the division retires its races (Division 1). A locked race is never shown.
+ * complete, if the division retires its races (Division 1). A locked race is never shown. Open races are never retired.
  */
 export function careerRaceVisible(raceEventId: string, profile: ProfileState): boolean {
   const event = careerEventForRace(raceEventId);
   if (!event) return true;
+  // Open races (anytime) are never retired with their division, so they stay on the map and playable.
+  if (event.anytime) return true;
   const division = divisionForEvent(event.id);
   if (division?.retireRacesOnComplete && divisionComplete(division, profile.career)) return false;
   return eventStatus(event, profile).status !== 'locked';
@@ -381,6 +388,7 @@ export function careerRaceVisible(raceEventId: string, profile: ProfileState): b
 export function careerRaceBlock(raceEventId: string, profile: ProfileState): string | null {
   const event = careerEventForRace(raceEventId);
   if (!event) return null;
+  if (event.anytime) return null;
   if (!careerRaceVisible(raceEventId, profile)) {
     const division = divisionForEvent(event.id);
     if (division?.retireRacesOnComplete && divisionComplete(division, profile.career)) return 'This division is complete, so its races have been retired.';
@@ -1056,7 +1064,8 @@ export function buildCareerView(profile: ProfileState): CareerView {
   // The target is the event the player chose. If none is chosen, the hub suggests the first event that is available and
   // not yet completed, so there is always a visible next step while one exists.
   const tracked = profile.career.trackedEventId ? careerEventById(profile.career.trackedEventId) : null;
-  const chosen = tracked ?? CAREER_EVENTS.find((event) => eventStatus(event, profile).status === 'available') ?? null;
+  // Open races are playable at any time, but they are not career progress, so the hub never points at one.
+  const chosen = tracked ?? CAREER_EVENTS.find((event) => !event.anytime && eventStatus(event, profile).status === 'available') ?? null;
   const target = chosen ? { eventId: chosen.id, title: chosen.title, areaLabel: chosen.areaLabel, explicit: tracked !== null } : null;
   const nextRival = nextRivalTarget(profile);
   const divisions: DivisionView[] = DIVISIONS.map((division) => {

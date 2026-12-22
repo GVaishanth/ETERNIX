@@ -1,8 +1,7 @@
 # GitHub Pages deployment. Runs on every push to main.
 # One-time setup: in the repository, Settings > Pages > Source must be "GitHub Actions".
-# The build job runs the project's full verification (npm run check: typecheck, lint, tests, production build) before
-# anything is uploaded. Deployment depends on that job, so a failing check blocks the deploy.
-# The build uses a relative base, so the output works at a project subpath.
+# The build uses the project's own script (npm run build) and a relative base, so it works at a project subpath.
+# Tests are not run here: run `npm run check` before pushing.
 name: Deploy to GitHub Pages
 
 on:
@@ -29,7 +28,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run check
+      - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -12,6 +12,7 @@ function numbersIn(part: VehiclePart): number[] {
   if (part.kind === 'box') return [...Object.values(part.center), ...Object.values(part.size), part.rotationY];
   if (part.kind === 'cylinder') return [...Object.values(part.center), part.radius, part.length];
   if (part.kind === 'arch') return [...Object.values(part.center), part.radius, part.tube];
+  if (part.kind === 'lens') return [...Object.values(part.center), ...Object.values(part.radii), part.rotationY];
   return [...Object.values(part.center), part.radius, part.width];
 }
 

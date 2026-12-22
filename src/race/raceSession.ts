@@ -52,7 +52,8 @@ export class RaceSession {
 
   /** The countdown number to show: 3, 2, 1, or 0 for GO and after. Null outside COUNTDOWN. */
   get countdownDisplay(): number | null {
-    if (this.stateValue !== 'COUNTDOWN') return null;
+    // A pause during the countdown keeps the frozen number on screen, so the player still sees how long is left.
+    if (this.stateValue !== 'COUNTDOWN' && !(this.stateValue === 'PAUSED' && this.pausedFromValue === 'COUNTDOWN')) return null;
     return Math.max(1, Math.ceil(this.countdownLeft / RACE_CONFIG.countdownStepSeconds));
   }
 

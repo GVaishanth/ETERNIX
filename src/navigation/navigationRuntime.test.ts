@@ -53,7 +53,7 @@ describe('navigation runtime', () => {
     runtime.update(NAVIGATION_RECOMPUTE_SECONDS + 0.1, moved);
     expect(routes.length).toBeGreaterThan(1);
     const latest = routes[routes.length - 1];
-    expect(latest?.points[0]).toEqual(moved);
+    expect({ x: latest?.points[0]?.x, z: latest?.points[0]?.z }).toEqual(moved);
   });
 
   it('clears the route when there is no goal, and does not report a second clear', () => {

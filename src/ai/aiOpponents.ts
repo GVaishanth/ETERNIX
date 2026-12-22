@@ -62,6 +62,9 @@ export const POLICE_CONTACT_KINDS: OpponentContactKinds = {
 };
 
 /** Opponent-wide options. Races pass their route's successor map here. */
+/** The obstacle key of a red-light stop line. A unit never exempts it: a red light is always obeyed. */
+const SIGNAL_OBSTACLE_KEY = 'signal';
+
 export interface OpponentSystemOptions {
   nextLaneOf?: AiDriverPolicy['nextLaneOf'];
   /** Contact kinds for this system's contacts. Defaults to the opponent kinds. */
@@ -133,6 +136,8 @@ export class OpponentSystem {
   private inputOverride: OpponentInputOverride | null = null;
   /** Per unit: the key of one obstacle the unit does not treat as an obstacle (null for none). Set by the pursuit. */
   private readonly exemptKeys: Array<string | null>;
+  /** The red-light stop box for a lane, or null. Null when the system does not obey the signals. */
+  private signalStops: ((laneId: string) => AiObstacle['box'] | null) | null = null;
 
   constructor(graph: LaneGraph, boundary: RoadBoundary | null, specs: readonly OpponentSpec[], options: OpponentSystemOptions = {}) {
     this.graph = graph;
@@ -236,6 +241,15 @@ export class OpponentSystem {
     return opponent !== undefined && !opponent.retired;
   }
 
+  /**
+   * Sets the red-light stop for this system's units: for a unit on an approach lane, the box across the stop line when
+   * its light is red, or null. Only the world's opponents stop at a light; police and race rivals do not (set by the
+   * simulation, which owns the signals).
+   */
+  setSignalStops(stopBox: ((laneId: string) => AiObstacle['box'] | null) | null): void {
+    this.signalStops = stopBox;
+  }
+
   integrate(dtSeconds: number, obstacles: readonly AiObstacle[]): void {
     for (const opponent of this.opponents) {
       if (opponent.retired) continue;
@@ -254,7 +268,10 @@ export class OpponentSystem {
       if (released) opponent.releaseSeconds = Math.max(0, opponent.releaseSeconds - dtSeconds);
       const exempt = this.exemptKeys[opponent.id] ?? null;
       const visible = exempt === null ? obstacles : obstacles.filter((obstacle) => obstacle.key !== exempt);
-      const seen = released ? [] : visible.concat(this.opponentObstacles(opponent.id));
+      // A red light is a stopped obstacle across the stop line, for an opponent on an approach lane.
+      const stopBox = this.signalStops ? this.signalStops(opponent.driver.route.laneId) : null;
+      const signalObstacles: AiObstacle[] = stopBox ? [{ key: SIGNAL_OBSTACLE_KEY, box: stopBox, speedMps: 0 }] : [];
+      const seen = released ? [] : visible.concat(this.opponentObstacles(opponent.id), signalObstacles);
       const decision = opponent.driver.decide(opponent.state, seen);
       opponent.decision = decision;
       // An override replaces the AI's pedals for this step (grid hold, or a stop after the finish). The AI still decides.
@@ -271,7 +288,9 @@ export class OpponentSystem {
       const waiting = decision.obstacleGapMeters !== null || decision.state === 'brake';
       // A race opponent that wants to move but is stopped (for any reason, such as a body in contact) counts as stalled too.
       const wantsToMove = !recyclable && decision.targetSpeedMps > 0.5;
-      opponent.stalledSeconds = stopped && (waiting || wantsToMove) ? opponent.stalledSeconds + dtSeconds : 0;
+      // A stop at a red light is a wait, not a stall: the light turns green in a bounded time, so it never recycles the unit.
+      const atSignal = stopBox !== null;
+      opponent.stalledSeconds = stopped && (waiting || wantsToMove) && !atSignal ? opponent.stalledSeconds + dtSeconds : 0;
     }
   }
 
@@ -307,7 +326,7 @@ export class OpponentSystem {
   private opponentObstacles(selfId: number): AiObstacle[] {
     return this.opponents
       .filter((other) => other.id !== selfId && !other.retired)
-      .map((other) => ({ key: `opp:${other.id}`, box: this.boxOf(other), speedMps: other.state.speed }));
+      .map((other) => ({ key: `opp:${other.id}`, box: this.boxOf(other), speedMps: other.state.speed, y: other.state.position.y }));
   }
 
   /** Applies a contact correction to an opponent, then runs the road constraint again. */

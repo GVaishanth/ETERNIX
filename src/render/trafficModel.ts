@@ -8,6 +8,8 @@ import {
 } from 'three';
 import { trafficDimensions, TRAFFIC_ROSTER, type TrafficTypeId, type TrafficVehicleType } from '../traffic/trafficTypes';
 import { HEADLIGHT_EMISSIVE, headlightEmissive, registerNightLight } from './nightLights';
+import { buildTrafficBodyShapes } from './trafficBodyShape';
+import { loftToGeometry } from './vehicleModel/loftGeometry';
 
 /*
  * Procedural traffic models (Part 4). Built from boxes and cylinders. Geometry is shared per type, and materials are
@@ -17,14 +19,10 @@ import { HEADLIGHT_EMISSIVE, headlightEmissive, registerNightLight } from './nig
  * SimRoot applies the render-space mirror, so this file uses simulation axes only.
  */
 
-const CHASSIS_BOTTOM_METERS = 0.22;
 const WHEEL_WIDTH_METERS = 0.22;
 const LAMP_HEIGHT_METERS = 0.12;
 const LAMP_WIDTH_METERS = 0.3;
 const LAMP_DEPTH_METERS = 0.02;
-const TRIM_DEPTH_METERS = 0.08;
-const TRIM_HEIGHT_METERS = 0.2;
-const ROOF_THICKNESS_METERS = 0.06;
 const GLASS_COLOUR = '#26323c';
 const TYRE_COLOUR = '#17181a';
 const TRIM_COLOUR = '#2a2c30';
@@ -32,16 +30,15 @@ const HEAD_LAMP_COLOUR = '#fff4d6';
 const TAIL_LAMP_COLOUR = '#b3121c';
 
 interface TypeGeometry {
-  lowerBody: BufferGeometry;
-  cabin: BufferGeometry;
+  body: BufferGeometry;
+  trimBand: BufferGeometry;
+  greenhouse: BufferGeometry;
   roof: BufferGeometry;
-  trimRear: BufferGeometry;
-  trimNose: BufferGeometry;
   wheel: BufferGeometry;
   lamp: BufferGeometry;
 }
 
-const GEOMETRY_KEYS: ReadonlyArray<keyof TypeGeometry> = ['lowerBody', 'cabin', 'roof', 'trimRear', 'trimNose', 'wheel', 'lamp'];
+const GEOMETRY_KEYS: ReadonlyArray<keyof TypeGeometry> = ['body', 'trimBand', 'greenhouse', 'roof', 'wheel', 'lamp'];
 
 export interface TrafficModelFactory {
   /** Builds a new Group that shares geometry and materials with every other model of the same type and colour. */
@@ -58,52 +55,15 @@ function requireType(typeId: TrafficTypeId): TrafficVehicleType {
   return type;
 }
 
-/** A box spanning [z0, z1] along the length, centred on the given x and y. */
-function boxGeometry(width: number, height: number, z0: number, z1: number, centreX: number, centreY: number): BufferGeometry {
-  const geometry = new BoxGeometry(width, height, z1 - z0);
-  geometry.translate(centreX, centreY, (z0 + z1) / 2);
-  return geometry;
-}
-
 /** Builds the shared geometry for one type. Every dimension comes from the type, so the model matches its collision box. */
 function buildTypeGeometry(type: TrafficVehicleType): TypeGeometry {
-  const dims = trafficDimensions(type);
-  const bodyRear = -type.rearOverhangMeters;
-  const bodyNose = dims.noseMeters;
-  const bodyLength = bodyNose - bodyRear;
   const model = type.model;
-
-  const lowerTop = model.lowerBodyTopMeters;
-  const lowerBody = boxGeometry(
-    type.widthMeters,
-    lowerTop - CHASSIS_BOTTOM_METERS,
-    bodyRear,
-    bodyNose,
-    0,
-    (lowerTop + CHASSIS_BOTTOM_METERS) / 2,
-  );
-
-  // Cabin: set back from the body's rear edge, with a length fraction of the body. The glass is the cabin box,
-  // and the roof is a thin paint slab on top.
-  const cabinRear = bodyRear + model.cabinSetbackMeters;
-  const cabinFront = Math.min(cabinRear + bodyLength * model.cabinLengthFraction, bodyNose - 0.15);
-  const cabinWidth = type.widthMeters * model.cabinWidthFraction;
-  const cabinHeight = type.heightMeters - lowerTop - ROOF_THICKNESS_METERS;
-  const cabin = boxGeometry(cabinWidth, cabinHeight, cabinRear, cabinFront, 0, lowerTop + cabinHeight / 2);
-  const roof = boxGeometry(
-    cabinWidth * 1.02,
-    ROOF_THICKNESS_METERS,
-    cabinRear - 0.02,
-    cabinFront + 0.02,
-    0,
-    type.heightMeters - ROOF_THICKNESS_METERS / 2,
-  );
-
-  // Bumper trim at the rear and the nose, dark, so both ends read clearly.
-  const trimY = CHASSIS_BOTTOM_METERS + TRIM_HEIGHT_METERS / 2 + 0.02;
-  const trimWidth = type.widthMeters * 0.98;
-  const trimRear = boxGeometry(trimWidth, TRIM_HEIGHT_METERS, bodyRear, bodyRear + TRIM_DEPTH_METERS, 0, trimY);
-  const trimNose = boxGeometry(trimWidth, TRIM_HEIGHT_METERS, bodyNose - TRIM_DEPTH_METERS, bodyNose, 0, trimY);
+  // Body, trim band, greenhouse, and roof are smooth lofts (trafficBodyShape.ts). Same outer size as the collision box.
+  const shapes = buildTrafficBodyShapes(type);
+  const body = loftToGeometry(shapes.body);
+  const trimBand = loftToGeometry(shapes.trimBand);
+  const greenhouse = loftToGeometry(shapes.greenhouse);
+  const roof = loftToGeometry(shapes.roof);
 
   // Wheels are cylinders with the axle along X, so they roll forward along +Z.
   const wheel = new CylinderGeometry(model.wheelRadiusMeters, model.wheelRadiusMeters, WHEEL_WIDTH_METERS, 16);
@@ -111,7 +71,7 @@ function buildTypeGeometry(type: TrafficVehicleType): TypeGeometry {
 
   const lamp = new BoxGeometry(LAMP_WIDTH_METERS, LAMP_HEIGHT_METERS, LAMP_DEPTH_METERS);
 
-  return { lowerBody, cabin, roof, trimRear, trimNose, wheel, lamp };
+  return { body, trimBand, greenhouse, roof, wheel, lamp };
 }
 
 export function createTrafficModelFactory(): TrafficModelFactory {
@@ -162,11 +122,10 @@ export function createTrafficModelFactory(): TrafficModelFactory {
         group.add(mesh);
       };
 
-      add(geo.lowerBody, paint, 'Body');
-      add(geo.cabin, glass, 'Cabin');
+      add(geo.body, paint, 'Body');
+      add(geo.trimBand, trim, 'TrimBand');
+      add(geo.greenhouse, glass, 'Cabin');
       add(geo.roof, paint, 'Roof');
-      add(geo.trimRear, trim, 'TrimRear');
-      add(geo.trimNose, trim, 'TrimNose');
 
       // Wheels on both axles, both sides. The rear axle is at z=0, and the front axle is at the wheelbase.
       for (const [axle, z] of [['Rear', 0], ['Front', type.wheelbaseMeters]] as const) {

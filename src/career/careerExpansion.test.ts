@@ -76,9 +76,9 @@ describe('catalogue: divisions and championships', () => {
     expect(validateCareerCatalogue(REFERENCES)).toEqual([]);
   });
 
-  it('has five divisions in order: Divisions 1 and 2 open, the rest planned', () => {
+  it('has five divisions in order: Divisions 1, 2 and 3 open, the rest planned', () => {
     expect(DIVISIONS.map((division) => division.number)).toEqual([1, 2, 3, 4, 5]);
-    expect(DIVISIONS.filter((division) => division.status === 'open').map((division) => division.id)).toEqual([DIV1(), 'division-2-urban-syndicate']);
+    expect(DIVISIONS.filter((division) => division.status === 'open').map((division) => division.id)).toEqual([DIV1(), 'division-2-urban-syndicate', 'division-3-highway-collective']);
     for (const division of DIVISIONS.filter((candidate) => candidate.status === 'planned')) {
       expect(division.eventIds, division.id).toEqual([]);
       expect(division.championshipIds, division.id).toEqual([]);
@@ -87,7 +87,16 @@ describe('catalogue: divisions and championships', () => {
 
   it('puts every Division 1 event in that division, and no event in two divisions', () => {
     const division = DIVISIONS.find((candidate) => candidate.id === DIV1());
-    expect(division?.eventIds).toEqual(['career-warmup', 'career-block-laps', 'career-checkpoint-run', 'career-clock-run', 'rival-mara-challenge']);
+    expect(division?.eventIds).toEqual([
+      'career-warmup',
+      'career-block-laps',
+      'career-checkpoint-run',
+      'career-clock-run',
+      'rival-mara-challenge',
+      'rival-teo-challenge',
+      'career-quay-run',
+    ]);
+    expect(division?.openEventIds).toEqual(['open-market-run', 'open-westgate-laps', 'open-downtown-run']);
     const all = DIVISIONS.flatMap((candidate) => candidate.eventIds);
     expect(new Set(all).size).toBe(all.length);
   });
@@ -132,8 +141,9 @@ describe('catalogue: the validator rejects broken content', () => {
   }
 
   it('flags a planned division that holds events', () => {
-    const broken = DIVISIONS.map((division) => (division.number === 3 ? { ...division, eventIds: ['career-warmup'] } : division));
-    expect(issuesWith({ divisions: broken }).some((line) => line.includes('planned division "division-3-highway-collective" must not have events'))).toBe(true);
+    // Division 4 is still planned, so giving it an event must be flagged.
+    const broken = DIVISIONS.map((division) => (division.number === 4 ? { ...division, eventIds: ['career-warmup'] } : division));
+    expect(issuesWith({ divisions: broken }).some((line) => line.includes('planned division "division-4-'))).toBe(true);
   });
 
   it('flags an open division with no events', () => {
@@ -251,12 +261,14 @@ describe('championship: points by place and the cup reward', () => {
 });
 
 describe('Division 1: completion and the next step', () => {
+  /** The warm-up and the four Division 1 events that need nothing but the warm-up (block, checkpoint, clock, Quay Run). */
   function playDivisionOne(): ProfileState {
     let profile = startedProfile();
     ({ profile } = finish(profile, 'career-warmup-race', 2));
     ({ profile } = finish(profile, 'career-block-race', 1));
     ({ profile } = finish(profile, 'career-checkpoint-race', 3));
     ({ profile } = finish(profile, 'career-clock-race', 1));
+    ({ profile } = finish(profile, 'career-quay-race', 1));
     return profile;
   }
 
@@ -266,6 +278,9 @@ describe('Division 1: completion and the next step', () => {
 
     let profile = playDivisionOne();
     ({ profile } = finish(profile, 'rival-mara-race', 1));
+    // Teo is the next step after Mara, and Division 1 completes with him.
+    expect(buildCareerView(profile).currentDivisionId).toBe(DIV1());
+    ({ profile } = finish(profile, 'rival-teo-race', 1));
     expect(buildCareerView(profile).currentDivisionId).toBe('division-2-urban-syndicate');
 
     ({ profile } = finish(profile, 'career-warehouse-race', 1));
@@ -273,55 +288,62 @@ describe('Division 1: completion and the next step', () => {
     ({ profile } = finish(profile, 'career-tight-race', 1));
     expect(profile.career.grantedRewards).toContain('championship:syndicate-cup:complete');
     expect(profile.career.grantedRewards).not.toContain('division:division-2-urban-syndicate:complete');
+    ({ profile } = finish(profile, 'career-ridge-race', 1));
+    ({ profile } = finish(profile, 'rival-juno-race', 1));
+    ({ profile } = finish(profile, 'rival-kai-race', 1));
 
     const win = finish(profile, 'rival-adair-race', 1);
     expect(win.summary?.rivalDefeated).toBe('Ren Adair');
     expect(win.summary?.divisionsCompleted).toEqual(['Urban Syndicate']);
     expect(win.profile.career.grantedRewards.filter((key) => key === 'division:division-2-urban-syndicate:complete')).toHaveLength(1);
-    expect(buildCareerView(win.profile).currentDivisionId).toBeNull();
+    // Division 3 (Highway Collective) opens once all seven Division 2 events are done, so it is the current division now.
+    expect(buildCareerView(win.profile).currentDivisionId).toBe('division-3-highway-collective');
   });
 
   it('does not complete before the champion rival is defeated', () => {
     const profile = playDivisionOne();
     const view = buildCareerView(profile);
     const division = view.divisions.find((candidate) => candidate.id === DIV1());
-    expect(division?.eventsDone).toBe(4);
+    expect(division?.eventsDone).toBe(5);
     expect(division?.championshipsDone).toBe(1);
     expect(division?.championDefeated).toBe(false);
     expect(division?.complete).toBe(false);
-    // Mara's challenge is the last open step: winning it is the defeat.
+    // Mara's challenge is the next step: winning it is the defeat.
     expect(mainObjective(profile)).toBe('Street Origins: Mara Quill: Dock Run.');
   });
 
-  it('completes after the champion is beaten, and pays the division reward once', () => {
+  it('completes once the champion and the last event are done, and pays the division reward once', () => {
     let profile = playDivisionOne();
-    const beforeMara = profile.garage.credits;
-    const win = finish(profile, 'rival-mara-race', 1);
+    ({ profile } = finish(profile, 'rival-mara-race', 1));
+    // Teo is the last Division 1 event still open, so the division is not complete yet.
+    expect(buildCareerView(profile).divisions.find((candidate) => candidate.id === DIV1())?.complete).toBe(false);
+    const beforeTeo = profile.garage.credits;
+    const win = finish(profile, 'rival-teo-race', 1);
     profile = win.profile;
-    expect(win.summary?.rivalDefeated).toBe('Mara Quill');
     expect(win.summary?.divisionsCompleted).toEqual(['Street Origins']);
-    // Mara's reward (400 credits) and the division reward (500 credits) are paid in this commit. Ranks and milestones can add more.
-    expect(profile.garage.credits - beforeMara).toBeGreaterThanOrEqual(400 + 500);
+    // Teo's reward (600 credits) and the division reward (500 credits) are paid in this commit. Ranks can add more.
+    expect(profile.garage.credits - beforeTeo).toBeGreaterThanOrEqual(600 + 500);
     expect(profile.career.grantedRewards.filter((key) => key === `division:${DIV1()}:complete`)).toHaveLength(1);
 
-    const replay = finish(profile, 'rival-mara-race', 1);
+    const replay = finish(profile, 'rival-teo-race', 1);
     expect(replay.summary?.divisionsCompleted).toEqual([]);
     expect(replay.profile.garage.credits).toBe(profile.garage.credits);
     expect(buildCareerView(replay.profile).divisions.find((candidate) => candidate.id === DIV1())?.complete).toBe(true);
   });
 
   it('moves the main objective on to Division 2 once Division 1 is complete', () => {
-    const profile = playDivisionOne();
-    const done = finish(profile, 'rival-mara-race', 1).profile;
+    let profile = playDivisionOne();
+    profile = finish(profile, 'rival-mara-race', 1).profile;
+    const done = finish(profile, 'rival-teo-race', 1).profile;
     expect(mainObjective(done)).toBe('Urban Syndicate: Warehouse Circuit.');
     expect(buildCareerView(done).currentDivisionId).toBe('division-2-urban-syndicate');
   });
 
-  it('shows the current division, and the planned divisions as not open', () => {
+  it('shows the current division, and the divisions not yet open as planned', () => {
     const view = buildCareerView(startedProfile());
     expect(view.currentDivisionId).toBe(DIV1());
-    expect(view.divisions.map((division) => division.status)).toEqual(['open', 'open', 'planned', 'planned', 'planned']);
-    expect(view.divisions.slice(2).every((division) => division.eventsTotal === 0)).toBe(true);
+    expect(view.divisions.map((division) => division.status)).toEqual(['open', 'open', 'open', 'planned', 'planned']);
+    expect(view.divisions.slice(3).every((division) => division.eventsTotal === 0)).toBe(true);
   });
 
   it('shows the cup standings with points from each finish', () => {
@@ -483,7 +505,8 @@ describe('service: an escape is saved and survives a reload', () => {
 describe('race definitions for the new events', () => {
   it('the checkpoint run has a time limit and a ten-racer field', () => {
     const race = CAREER_RACE_EVENTS.find((event) => event.id === 'career-checkpoint-race');
-    expect(race?.timeLimitSeconds).toBe(240);
+    // 14.2 m/s over the 5.93 km route.
+    expect(race?.timeLimitSeconds).toBe(418);
     expect(race?.opponentCount).toBe(RACE_MIN_RACERS - 1);
   });
 

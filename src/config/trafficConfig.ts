@@ -7,7 +7,7 @@
  */
 export const TRAFFIC_CONFIG = {
   /** Fixed number of vehicle slots. Vehicles are recycled into these slots; the count never grows. */
-  poolCapacity: 12,
+  poolCapacity: 20,
   /** Vehicles farther than this (straight-line, meters) from the player are recycled. */
   activeRadiusMeters: 330,
   /** How far along the lane graph a vehicle looks for a leader, meters. */
@@ -49,7 +49,7 @@ export const TRAFFIC_CONFIG = {
    */
   ambient: {
     /** Vehicles the generator tries to keep in the active radius, including scenario vehicles. */
-    targetCount: 8,
+    targetCount: 16,
     /** Time between generator decisions, seconds. */
     intervalSeconds: 2,
     minDistanceMeters: 120,
@@ -68,6 +68,11 @@ export const TRAFFIC_CONFIG = {
     exponent: 4,
     /** Emergency deceleration limit, m/s^2. Applied when a leader closes faster than the comfortable limit. */
     emergencyDecelMps2: 9,
+  },
+
+  /** Traffic signals: a vehicle on an approach lane stops for a red light, this far short of the stop line. */
+  signals: {
+    stopMarginMeters: 2,
   },
 
   /** Obstacle response: how traffic reacts to the player's car, which is not on the traffic lanes. */
@@ -89,6 +94,11 @@ export const TRAFFIC_CONFIG = {
     hashCellMeters: 8,
     /** Search radius for broad-phase candidates, meters. Larger than any pair of footprints can reach. */
     pairSearchRadiusMeters: 7,
+    /**
+     * Two cars touch only when their heights are within this, metres. A car on the mountain road above the tunnel and a car
+     * in the tunnel share a footprint in plan, but they are about 18 m apart in height, so they never touch.
+     */
+    levelSeparationMeters: 3,
     /** Event log size, events. Older events are dropped. */
     eventLogCapacity: 50,
   },

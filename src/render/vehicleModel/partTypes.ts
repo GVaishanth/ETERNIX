@@ -64,4 +64,17 @@ export interface WheelPart {
   readonly accent: string;
 }
 
-export type VehiclePart = BoxPart | CylinderPart | ArchPart | LoftPart | WheelPart;
+/**
+ * A rounded solid: an ellipsoid with radii along x, y, and z (metres), rotated about Y. Used for lights and bumper
+ * trims, so they have no flat faces. Its radii are half the size of the box it replaces, so its extents match.
+ */
+export interface LensPart {
+  readonly kind: 'lens';
+  readonly name: string;
+  readonly role: VehiclePartRole;
+  readonly center: Vec3;
+  readonly radii: Vec3;
+  readonly rotationY: number;
+}
+
+export type VehiclePart = BoxPart | CylinderPart | ArchPart | LoftPart | WheelPart | LensPart;

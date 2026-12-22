@@ -26,12 +26,13 @@ function freeRoam(route: RaceRoute) {
   return {
     phase: 'FREE_ROAM' as const,
     activeIndex: (): number => -1,
-    nextGatePose: (out: { x: number; z: number; yaw: number }): boolean => {
+    nextGatePose: (out: { x: number; z: number; yaw: number; heightMeters: number }): boolean => {
       const gate = route.gates[0];
       if (!gate) return false;
       out.x = gate.x;
       out.z = gate.z;
       out.yaw = gate.headingRadians;
+      out.heightMeters = gate.heightMeters;
       return true;
     },
   };

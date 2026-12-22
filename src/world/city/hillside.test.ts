@@ -1,8 +1,8 @@
 /*
- * The hillside district (Division 2 phase 3, widened to six cell columns at 2800 m). The strip of cells -4, -3, 6, 7, 8
- * and 9 rises to a crest on node column 9. It crosses the loop's seam: cells 8 and 9 sit on the far side of the wrap
- * from cells -4 and -3. These tests check the heights, the grade limit on every street of the loop, the loop period,
- * the seam with the city, and which streamed chunk owns the hillside terrain.
+ * The hillside district (Division 2 phase 3). The strip of cells 6 to 11 rises to a crest on node column 9, in rows -4..9.
+ * At the 6 km growth the loop has 30 nodes per axis and its seam is at node 24 (x = 4400), in flat countryside, so the
+ * mountain no longer crosses the seam. These tests check the heights, the grade limit on every street of the loop, the
+ * loop period, the seam with the city, and which streamed chunk owns the hillside terrain.
  */
 import { describe, expect, it } from 'vitest';
 import { WORLD_WRAP_CONFIG } from '../../config/worldWrapConfig';
@@ -13,6 +13,7 @@ import {
   CITY_NODE_INDEX_MAX,
   CITY_NODE_INDEX_MIN,
   HILLSIDE_CELL_COLUMNS,
+  HILLSIDE_CELL_ROWS,
   HILLSIDE_FIRST_NODE,
   HILLSIDE_PEAK_METERS,
   HILLSIDE_PEAK_ROW,
@@ -20,6 +21,11 @@ import {
   districtOfCell,
   nodeHeightMeters,
   nodeX,
+  serviceJunctionHeightMeters,
+  TUNNEL_CREST_METERS,
+  TUNNEL_FLOOR_METERS,
+  OVERPASS_DECK_METERS,
+  isOverpassNode,
 } from './cityLayout';
 import { buildLoopCityNetwork } from './cityNetwork';
 import { validateRoadNetwork } from '../roadValidation';
@@ -31,6 +37,8 @@ import { contentKeyOf } from '../streaming/periodicChunks';
 
 const GRADE_LIMIT = 0.08;
 const PERIOD = CITY_NODE_INDEX_MAX - CITY_NODE_INDEX_MIN;
+/** The populated rows of the strip, from the layout. */
+const [ROW_FIRST, ROW_LAST] = HILLSIDE_CELL_ROWS;
 /** The chunk that owns cell i: chunk kx holds cells 2kx + 2 and 2kx + 3. */
 const chunkOfCell = (i: number): number => Math.floor((i - 2) / 2);
 
@@ -59,41 +67,48 @@ const loop: RoadNetwork = buildLoopCityNetwork();
 
 describe('hillside heights', () => {
   it('the mountain spans the declared six cell columns, and its crest is on node column 9 at the declared peak row', () => {
-    expect(HILLSIDE_CELL_COLUMNS).toEqual([-4, -3, 6, 7, 8, 9]);
+    expect(HILLSIDE_CELL_COLUMNS).toEqual([6, 7, 8, 9, 10, 11]);
     expect(HILLSIDE_WIDTH_CELLS).toBe(6);
     expect(nodeHeightMeters(9, HILLSIDE_PEAK_ROW)).toBeCloseTo(HILLSIDE_PEAK_METERS, 9);
     expect(HILLSIDE_PEAK_METERS).toBe(12);
   });
 
-  it('the two ends of the arc are flat: node 6 meets the residential ring, and node -2 (12 on the arc) meets cell -2', () => {
+  it('the two ends of the arc are flat: node 6 meets the residential ring, and node 12 meets the countryside', () => {
     for (let j = CITY_NODE_INDEX_MIN; j <= CITY_NODE_INDEX_MAX; j += 1) {
       expect(nodeHeightMeters(HILLSIDE_FIRST_NODE, j)).toBe(0);
-      expect(nodeHeightMeters(-2, j)).toBe(0);
+      expect(nodeHeightMeters(HILLSIDE_FIRST_NODE + HILLSIDE_WIDTH_CELLS, j)).toBe(0);
       expect(nodeHeightMeters(5, j)).toBe(0);
     }
   });
 
   it('every node outside the arc is flat, and the nodes inside it rise on the peak row', () => {
     for (let j = CITY_NODE_INDEX_MIN; j <= CITY_NODE_INDEX_MAX; j += 1) {
-      for (const i of [-1, 0, 1, 2, 3, 4, 5]) expect(nodeHeightMeters(i, j), `node ${i},${j}`).toBe(0);
+      for (const i of [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 12, 13, 14, 23]) {
+        expect(nodeHeightMeters(i, j), `node ${i},${j}`).toBe(0);
+      }
     }
     // The along-strip cosine is zero half a period away, so only the peak row is guaranteed positive on every arc node.
-    for (const i of [7, 8, 9, 10, -4, -3]) expect(nodeHeightMeters(i, HILLSIDE_PEAK_ROW), `node ${i}`).toBeGreaterThan(0);
+    for (const i of [7, 8, 9, 10, 11]) expect(nodeHeightMeters(i, HILLSIDE_PEAK_ROW), `node ${i}`).toBeGreaterThan(0);
   });
 
-  it('repeats every period in j, so node -4 and node 10 are the same height, and the seam is inside the mountain', () => {
+  it('the mountain profile does not repeat in j: rows more than half a period from the peak are flat, and the seam in i is flat', () => {
+    // The vertical profile is one 14-node cosine, not a loop, so rows -5 and below, and row 9 and above, are flat.
     for (let j = CITY_NODE_INDEX_MIN; j <= CITY_NODE_INDEX_MAX; j += 1) {
-      expect(nodeHeightMeters(9, j + PERIOD)).toBeCloseTo(nodeHeightMeters(9, j), 9);
+      if (j <= -5 || j >= 9) expect(nodeHeightMeters(9, j), `row ${j}`).toBe(0);
     }
-    // The seam is at node 10 = node -4 (x = 1600 = -1200). Both sides climb, so the street crossing it is not flat.
-    expect(nodeHeightMeters(10, 3)).toBeCloseTo(nodeHeightMeters(-4, 3), 9);
-    expect(nodeHeightMeters(-4, 3)).toBeGreaterThan(0);
+    expect(nodeHeightMeters(9, ROW_LAST)).toBe(0);
+    // The seam is at node 24 = node -6 (x = 4400 = -1600). Both sides are flat, outside the arc.
+    expect(nodeHeightMeters(24, 3)).toBeCloseTo(nodeHeightMeters(-6, 3), 9);
+    expect(nodeHeightMeters(-6, 3)).toBe(0);
+    expect(nodeHeightMeters(23, 3)).toBe(0);
   });
 
   it('places the hillside cells in the strip and nowhere else in the populated grid', () => {
     expect(districtOfCell(6, 0)).toBe('hillside');
-    expect(districtOfCell(9, -4)).toBe('hillside');
-    expect(districtOfCell(-4, 0)).toBe('hillside');
+    expect(districtOfCell(11, -4)).toBe('hillside');
+    expect(districtOfCell(9, ROW_LAST)).toBe('hillside');
+    expect(districtOfCell(-4, 0)).toBe('countryside');
+    expect(districtOfCell(12, 0)).toBe('countryside');
     expect(districtOfCell(5, 0)).toBe('residential');
     expect(districtOfCell(-2, 0)).toBe('residential');
     expect(districtOfCell(0, 0)).toBe('residential');
@@ -107,11 +122,11 @@ describe('hillside network', () => {
     expect(report.valid).toBe(true);
   });
 
-  it('the loop has a 2800 m period, with 14 nodes per axis', () => {
+  it('the loop has a 6000 m period, with 30 nodes per axis', () => {
     expect(loop.periodMeters).toBe(WORLD_WRAP_CONFIG.periodNodes * WORLD_WRAP_CONFIG.nodeSpacingMeters);
-    expect(loop.periodMeters).toBe(2800);
-    expect(WORLD_WRAP_CONFIG.periodNodes).toBe(14);
-    expect(PERIOD).toBe(14);
+    expect(loop.periodMeters).toBe(6000);
+    expect(WORLD_WRAP_CONFIG.periodNodes).toBe(30);
+    expect(PERIOD).toBe(30);
   });
 
   it('every street of the loop is within the 8 percent grade limit, and the mountain really climbs', () => {
@@ -125,12 +140,33 @@ describe('hillside network', () => {
     expect(worst).toBeGreaterThan(0.025);
   });
 
-  it('each junction sits at its node height, and every arm meets it at that height', () => {
+  it('each junction sits at its node height, and every arm meets it at that height (a tunnel pad sits at the floor)', () => {
     let checked = 0;
     for (const segment of loop.segments) {
       if (segment.kind !== 'junction' || !segment.junction) continue;
       const index = junctionIndices(segment.id);
-      if (!index) continue;
+      if (!index) {
+        // A split node has two pads: the highway's (J-i-j-H) and the cross street's (J-i-j-V) at the node height. The tunnel's
+        // highway pad sits at the floor; the overpass's highway pad sits on the deck.
+        // The service road's two junctions (cityLayout.ts) sit between the node heights of their street.
+        const service = /^J-service-(-?\d+)$/.exec(segment.id);
+        if (service) {
+          const y = serviceJunctionHeightMeters(Number(service[1]), nodeHeightMeters);
+          expect(segment.junction.centre.y, segment.id).toBeCloseTo(y, 9);
+          for (const port of segment.ports) expect(port.position.y, `${segment.id} port`).toBeCloseTo(y, 9);
+          checked += 1;
+          continue;
+        }
+        // The mountain pad (-M) of a tunnel interior node sits at the node height, like a cross street's pad.
+        const pad = /^J-(-?\d+)-(-?\d+)-(H|V|M)$/.exec(segment.id);
+        if (!pad) continue;
+        const padI = Number(pad[1]);
+        const padJ = Number(pad[2]);
+        const height = pad[3] === 'H' ? (isOverpassNode(padI, padJ) ? OVERPASS_DECK_METERS : TUNNEL_FLOOR_METERS) : nodeHeightMeters(padI, padJ);
+        expect(segment.junction.centre.y, segment.id).toBeCloseTo(height, 9);
+        checked += 1;
+        continue;
+      }
       expect(segment.junction.centre.y).toBeCloseTo(nodeHeightMeters(index.i, index.j), 9);
       for (const port of segment.ports) {
         expect(port.position.y).toBeCloseTo(segment.junction.centre.y, 9);
@@ -141,22 +177,22 @@ describe('hillside network', () => {
     expect(checked).toBe(loop.segments.filter((segment) => segment.kind === 'junction').length);
   });
 
-  it('the street across the seam joins at its node heights on both sides: H-9-j ends where H--4-j starts', () => {
-    // H-9-j runs from node 9 east to node 10, which is node -4 on the loop. The far end must be the height of node -4.
+  it('the street across the seam joins at its node heights on both sides: H-23-j ends where H--6-j starts', () => {
+    // H-23-j runs from node 23 east to node 24, which is node -6 on the loop. Both are flat, so both ends are at 0.
     for (let j = CITY_NODE_INDEX_MIN; j <= CITY_NODE_INDEX_MAX; j += 1) {
-      const east = loop.segments.find((segment) => segment.id === `H-9-${j}`);
-      const west = loop.segments.find((segment) => segment.id === `H--4-${j}`);
+      const east = loop.segments.find((segment) => segment.id === `H-23-${j}`);
+      const west = loop.segments.find((segment) => segment.id === `H--6-${j}`);
       if (!east || !west) continue;
       const end = east.ports.find((port) => port.id === 'end');
       const start = west.ports.find((port) => port.id === 'start');
-      expect(end?.position.y ?? NaN).toBeCloseTo(nodeHeightMeters(-4, j), 9);
-      expect(start?.position.y ?? NaN).toBeCloseTo(nodeHeightMeters(-4, j), 9);
+      expect(end?.position.y ?? NaN).toBeCloseTo(nodeHeightMeters(-6, j), 9);
+      expect(start?.position.y ?? NaN).toBeCloseTo(nodeHeightMeters(-6, j), 9);
     }
   });
 
   it('the east-west highway crosses the hillside at its row and keeps its streets within the limit', () => {
     const row = 6;
-    for (const i of [5, 6, 7, 8, 9]) {
+    for (const i of [6, 7, 8, 9, 10, 11]) {
       const street = loop.segments.find((segment) => segment.id === `H-${i}-${row}`);
       expect(street, `H-${i}-${row} exists`).toBeDefined();
       expect(street?.roadType).toBe('highway');
@@ -170,15 +206,17 @@ describe('hillside network', () => {
 
 describe('hillside terrain and chunk ownership', () => {
   const ground = hillsideGroundFor(loop);
-  // Chunk kx holds cells 2kx + 2 and 2kx + 3. The mountain's chunks are kx = -3 (cells -4, -3), 2 (cells 6, 7), 3 (cells 8, 9).
-  const TERRAIN_KX = [-3, 2, 3];
+  // Chunk kx holds cells 2kx + 2 and 2kx + 3. The mountain's chunks are kx = 2 (cells 6, 7), 3 (cells 8, 9), 4 (cells 10, 11).
+  const TERRAIN_KX = [2, 3, 4];
+  // The strip's rows -4..9 fall in chunks kz = -3..3.
+  const TERRAIN_KZ = [-3, -2, -1, 0, 1, 2, 3];
 
   it('only the chunks that hold the mountain have terrain, and only where the cells exist', () => {
     for (const kx of TERRAIN_KX) {
-      for (let kz = -3; kz <= 3; kz += 1) expect(hillsideTerrainForChunk(kx, kz, ground), `kx ${kx} kz ${kz}`).not.toBeNull();
+      for (const kz of TERRAIN_KZ) expect(hillsideTerrainForChunk(kx, kz, ground), `kx ${kx} kz ${kz}`).not.toBeNull();
     }
-    for (const kx of [-2, 0, 1, 4]) {
-      for (let kz = -3; kz <= 3; kz += 1) expect(hillsideTerrainForChunk(kx, kz, ground), `kx ${kx} kz ${kz}`).toBeNull();
+    for (const kx of [-4, -3, -2, -1, 0, 1, 5, 6]) {
+      for (const kz of TERRAIN_KZ) expect(hillsideTerrainForChunk(kx, kz, ground), `kx ${kx} kz ${kz}`).toBeNull();
     }
   });
 
@@ -194,7 +232,8 @@ describe('hillside terrain and chunk ownership', () => {
       expect(x).toBeLessThanOrEqual(nodeX(8) + 1e-6);
       // The carve sits the clearance under the road, so flat roads in the strip carry ground at -clearance.
       expect(y).toBeGreaterThanOrEqual(-GROUND_CLEARANCE_METERS - 1e-3);
-      expect(y).toBeLessThanOrEqual(HILLSIDE_PEAK_METERS + 1e-6);
+      // The tunnel ridge raises the mountain over the tunnel above the hill's own crest (cityLayout.ts).
+      expect(y).toBeLessThanOrEqual(Math.max(HILLSIDE_PEAK_METERS, TUNNEL_CREST_METERS) + 1e-6);
       expect(normals[v * 3 + 1] ?? 0).toBeGreaterThan(0);
     }
     // Every triangle's geometric normal points up.
@@ -264,7 +303,14 @@ describe('hillside chunk ownership', () => {
       const canonical = parseChunkKey(contentKeyOf(set.index.period, key));
       if (!canonical) continue;
       const terrain = hillsideTerrainForChunk(canonical.kx, canonical.kz, ground);
-      const ownsStrip = (set.index.chunkSegments.get(key) ?? []).some((id) => /^[HVJ]-(-4|-3|6|7|8|9)-/.test(id));
+      // Only the strip's populated rows need terrain. A flat street in column 6 below row -4 (V-6--5) needs none.
+      const ownsStrip = (set.index.chunkSegments.get(key) ?? []).some((id) => {
+        const match = /^[HVJ]-(-?\d+)-(-?\d+)$/.exec(id);
+        if (!match) return false;
+        const i = Number(match[1]);
+        const j = Number(match[2]);
+        return HILLSIDE_CELL_COLUMNS.includes(i) && j >= ROW_FIRST && j <= ROW_LAST;
+      });
       if (ownsStrip) expect(terrain, `terrain under ${key}`).not.toBeNull();
     }
   });

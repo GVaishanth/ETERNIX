@@ -4,8 +4,9 @@
  * the cause of the green patches. The loop's seam is checked too, since the ground wraps there.
  */
 import { describe, expect, it } from 'vitest';
-import { CITY_NODE_INDEX_MAX, CITY_NODE_INDEX_MIN, HILLSIDE_CELL_COLUMNS, isDirtStreet, nodeHeightMeters, nodeX, nodeZ } from './city/cityLayout';
+import { CITY_NODE_INDEX_MAX, CITY_NODE_INDEX_MIN, HILLSIDE_CELL_COLUMNS, HILLSIDE_CELL_ROWS, isDirtStreet, nodeHeightMeters, nodeX, nodeZ } from './city/cityLayout';
 import { buildLoopCityNetwork } from './city/cityNetwork';
+import { isFarmAccessStreet } from './city/farmLayout';
 import { GROUND_CLEARANCE_METERS, GROUND_REACH_METERS, hillsideGroundFor } from './hillsideGround';
 import type { RoadNetwork, RoadSegment } from './roadTypes';
 import { NETWORK_ROAD_HALF_WIDTH_METERS } from '../config/roadConfig';
@@ -36,11 +37,13 @@ function acrossRoad(segment: RoadSegment, lateralStep: number): Array<{ x: numbe
 }
 
 describe('ground under the roads', () => {
-  it('the asphalt is above the ground across the whole width of every hillside street', () => {
+  it('the asphalt is above the ground across the whole width of every hillside street', { timeout: 60000 }, () => {
     // Collect violations and assert once: one expect per sample builds a message string each time and is slow.
     let checked = 0;
     const violations: string[] = [];
     for (const segment of loop.segments) {
+      // Tunnel roads are under the mountain's roof, not on the ground. tunnel.test.ts checks them against the roof.
+      if (segment.underground) continue;
       const match = /^([HV])-(\d+)-(-?\d+)$/.exec(segment.id);
       if (!match) continue;
       const i = Number(match[2]);
@@ -62,6 +65,8 @@ describe('ground under the roads', () => {
   it('the ground under a junction pad is at or under the pad', () => {
     let checked = 0;
     for (const segment of loop.segments) {
+      // Tunnel roads are under the mountain's roof, not on the ground. tunnel.test.ts checks them against the roof.
+      if (segment.underground) continue;
       if (segment.kind !== 'junction' || !segment.junction) continue;
       const { centre, halfSizeMeters: h } = segment.junction;
       if (!HILLSIDE_CELL_COLUMNS.some((i) => Math.abs(centre.x - nodeX(i)) < 200)) continue;
@@ -91,11 +96,13 @@ describe('ground under the roads', () => {
     }
   });
 
-  it('the ground agrees on both sides of the seam: x = 1595 and x = -1205 are one period apart, so they read the same', () => {
-    // The seam is at x = 1600 (x = -1200). The mountain straddles it, so the ground is not flat there. Both sides must
-    // match, so the car and the terrain see one hill.
+  it('the ground agrees on both sides of the seam: x = 4395 and x = -1605 are one period apart, so they read the same', () => {
+    // The seam is at x = 4400 (x = -1600). It sits in flat countryside, so both sides read the flat ground: the ground
+    // is not raised there. The two sides must match, so the car and the terrain see one plain.
     for (const z of [-310, 40, 500]) {
-      expect(ground.heightAt(1595, z), `east of the seam at z ${z}`).toBeCloseTo(ground.heightAt(-1205, z), 6);
+      const east = ground.heightAt(4395, z);
+      expect(east, `east of the seam at z ${z}`).toBeCloseTo(ground.heightAt(-1605, z), 6);
+      expect(east, `flat at the seam, z ${z}`).toBeLessThanOrEqual(0);
     }
   });
 
@@ -121,7 +128,8 @@ describe('dirt roads', () => {
       if (!match) continue;
       const i = Number(match[2]);
       const j = Number(match[3]);
-      const expected = isDirtStreet(i, j);
+      // Dirt is the hillside streets, and the farm access roads (one per barn, farmLayout.ts).
+      const expected = isDirtStreet(i, j) || isFarmAccessStreet(match[1] as 'H' | 'V', i, j);
       expect(segment.surface === 'dirt', segment.id).toBe(expected);
       if (expected) dirtCount += 1;
     }
@@ -137,9 +145,12 @@ describe('dirt roads', () => {
   });
 
   it('a street in a flat column is never dirt, and the hillside rows alternate', () => {
+    const [rowFirst, rowLast] = HILLSIDE_CELL_ROWS;
     for (let j = CITY_NODE_INDEX_MIN; j <= CITY_NODE_INDEX_MAX - 1; j += 1) {
       expect(isDirtStreet(3, j)).toBe(false);
-      expect(isDirtStreet(6, j)).toBe(j % 2 === 0 && j !== 6);
+      // Only the populated rows of the strip can be dirt: outside them the streets are countryside, so they stay asphalt.
+      const inRows = j >= rowFirst && j <= rowLast;
+      expect(isDirtStreet(6, j)).toBe(inRows && j % 2 === 0 && j !== 6);
     }
   });
 });

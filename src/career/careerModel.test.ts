@@ -8,14 +8,17 @@ import { CAREER_CONFIG } from '../config/careerConfig';
 import { createDefaultGarage, ownedVehicleIds } from '../garage/garageModel';
 import { RACE_EVENTS } from '../race/raceEvents';
 import { vehicleDefinition } from '../vehicles/catalogue';
-import { CAREER_RANKS, RIVALS, careerEventById } from './careerCatalogue';
+import { CAREER_EVENTS, CAREER_RANKS, CHAMPIONSHIPS, DIVISIONS, RIVALS, careerEventById } from './careerCatalogue';
 import type { CareerEventDefinition } from './careerTypes';
 import { CAREER_RACE_IDS } from './careerRaces';
 import {
   applyRaceOutcome,
   buildCareerView,
   careerRaceBlock,
+  careerRaceVisible,
   createDefaultCareer,
+  cupScoreKey,
+  divisionComplete,
   eventStatus,
   leaderboard,
   milestoneViews,
@@ -80,7 +83,8 @@ function run(profile: ProfileState, attempt: Attempt, sessionId = 'sess1') {
 
 /** The profile after the warm-up is finished. */
 function afterWarmup(): ProfileState {
-  return run(startedProfile(), { raceEventId: 'career-warmup-race', attemptId: 1, outcome: 'finished', place: 3, finishSeconds: 300 }).profile;
+  // 450 s is over the 388 s warm-up objective, so the objective does not pay here.
+  return run(startedProfile(), { raceEventId: 'career-warmup-race', attemptId: 1, outcome: 'finished', place: 3, finishSeconds: 450 }).profile;
 }
 
 /** The profile after Mara Quill is beaten (warm-up and the first rival win). */
@@ -95,8 +99,11 @@ describe('initialization', () => {
     expect(profile.career.started).toBe(false);
     const view = buildCareerView(profile);
     expect(view.started).toBe(false);
-    expect(view.events.every((event) => event.status === 'locked')).toBe(true);
-    expect(view.events[0]?.reasons[0]).toMatch(/Start your career/);
+    // Open races are playable before the career starts, so only the career events are locked.
+    const gated = view.events.filter((event) => !CAREER_EVENTS.find((candidate) => candidate.id === event.id)?.anytime);
+    expect(gated.every((event) => event.status === 'locked')).toBe(true);
+    expect(gated[0]?.reasons[0]).toMatch(/Start your career/);
+    expect(view.events.filter((event) => event.status === 'available').length).toBe(9);
     expect(view.target).toBeNull();
   });
 
@@ -269,7 +276,7 @@ describe('race outcomes: reputation and events', () => {
 
   it('finishing the warm-up completes it, pays 10 reputation, and pays the first milestone in credits only', () => {
     const before = startedProfile();
-    const { profile, summary } = run(before, { raceEventId: 'career-warmup-race', attemptId: 1, outcome: 'finished', place: 3, finishSeconds: 300, raceCredits: 150 });
+    const { profile, summary } = run(before, { raceEventId: 'career-warmup-race', attemptId: 1, outcome: 'finished', place: 3, finishSeconds: 450, raceCredits: 150 });
     expect(profile.career.completedEvents).toEqual(['career-warmup']);
     expect(profile.career.reputation).toBe(10);
     expect(summary?.completedEventTitle).toBe('Harbour Warm-Up');
@@ -279,14 +286,14 @@ describe('race outcomes: reputation and events', () => {
     expect(profile.career.completedMilestones).toContain('milestone-first-event');
   });
 
-  it('the warm-up objective pays once when met under 200 seconds', () => {
-    const { profile, summary } = run(startedProfile(), { raceEventId: 'career-warmup-race', attemptId: 1, outcome: 'finished', place: 2, finishSeconds: 150 });
-    expect(summary?.objectiveMet).toBe('Finish under 200 seconds');
+  it('the warm-up objective pays once when met under 388 seconds', () => {
+    const { profile, summary } = run(startedProfile(), { raceEventId: 'career-warmup-race', attemptId: 1, outcome: 'finished', place: 2, finishSeconds: 380 });
+    expect(summary?.objectiveMet).toBe('Finish under 388 seconds');
     expect(profile.career.reputation).toBe(15);
   });
 
-  it('the warm-up objective is not met over 200 seconds', () => {
-    const { profile, summary } = run(startedProfile(), { raceEventId: 'career-warmup-race', attemptId: 1, outcome: 'finished', place: 2, finishSeconds: 250 });
+  it('the warm-up objective is not met over 388 seconds', () => {
+    const { profile, summary } = run(startedProfile(), { raceEventId: 'career-warmup-race', attemptId: 1, outcome: 'finished', place: 2, finishSeconds: 450 });
     expect(summary?.objectiveMet).toBeNull();
     expect(profile.career.reputation).toBe(10);
   });
@@ -503,8 +510,9 @@ describe('view and tracking', () => {
     expect(view.nextRankName).toBe('Street Regular');
     expect(view.reputationToNext).toBe(30);
     expect(view.completedEventCount).toBe(1);
-    // Warm-up completed, Mara Quill open, and the three Division 1 events (block laps, checkpoint, clock) opened by the warm-up.
-    expect(view.unlockedEventCount).toBe(5);
+    // Warm-up completed, Mara Quill open, the three Division 1 events (block laps, checkpoint, clock) and Quay Run opened
+    // by the warm-up, plus the nine open races, which are always playable: 1 + 1 + 3 + 1 + 9 = 15.
+    expect(view.unlockedEventCount).toBe(15);
     expect(view.target?.title).toBe('Mara Quill: Dock Run');
     expect(view.target?.explicit).toBe(false);
     expect(view.events.find((event) => event.id === 'career-warmup')?.status).toBe('completed');
@@ -554,3 +562,54 @@ describe('career ranks: the boundaries from the configured table', () => {
     expect(rankFor(Number.MAX_SAFE_INTEGER).id).toBe(CAREER_RANKS[CAREER_RANKS.length - 1]?.id);
   });
 });
+
+describe('open races (playable any time, never retired, credits only)', () => {
+  it('an open race is visible and playable before the career starts, and a career race is not', () => {
+    const fresh = newProfile();
+    expect(careerRaceVisible('open-market-race', fresh)).toBe(true);
+    expect(careerRaceBlock('open-market-race', fresh)).toBeNull();
+    expect(careerRaceVisible('career-block-race', fresh)).toBe(false);
+    expect(careerRaceBlock('career-block-race', fresh)).not.toBeNull();
+  });
+
+  it('an open race stays visible and playable after Division 1 completes, while its career races are retired', () => {
+    const one = DIVISIONS.find((division) => division.number === 1);
+    expect(one).toBeDefined();
+    if (!one) throw new Error('no Division 1');
+    const base = startedProfile();
+    // Division 1 is complete once its events, its championship scores, and its champion rival are all done.
+    const cupScores: Record<string, number> = {};
+    for (const cup of CHAMPIONSHIPS.filter((candidate) => one.championshipIds.includes(candidate.id))) {
+      for (const eventId of cup.eventIds) cupScores[cupScoreKey(cup.id, eventId)] = 1;
+    }
+    const done: ProfileState = {
+      ...base,
+      career: {
+        ...base.career,
+        completedEvents: [...one.eventIds],
+        cupScores: { ...base.career.cupScores, ...cupScores },
+        defeatedRivals: [...base.career.defeatedRivals, ...(one.championRivalId ? [one.championRivalId] : [])],
+      },
+    };
+    expect(divisionComplete(one, done.career)).toBe(true);
+    expect(careerRaceVisible('career-block-race', done)).toBe(false);
+    expect(careerRaceVisible('open-market-race', done)).toBe(true);
+    expect(careerRaceBlock('open-market-race', done)).toBeNull();
+  });
+
+  it('completing an open race pays no reputation and records the finish', () => {
+    const base = startedProfile();
+    const before = base.career.reputation;
+    const after = run(base, { raceEventId: 'open-market-race', attemptId: 7, outcome: 'finished', place: 1, raceCredits: 150 }).profile;
+    expect(after.career.reputation).toBe(before);
+    expect(after.career.completedEvents).toContain('open-market-run');
+    // Still playable after it is completed.
+    expect(careerRaceBlock('open-market-race', after)).toBeNull();
+  });
+
+  it('an open race does not move the career target, which stays on a career event', () => {
+    const view = buildCareerView(startedProfile());
+    expect(view.target?.eventId).toBe('career-warmup');
+  });
+});
+

@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import type { GameAction } from '../input/keyBindings';
 import type { DriveDirection } from '../simulation/vehicle';
 import { useAppStore } from '../state/appStore';
@@ -21,6 +21,24 @@ export interface HudProps {
  * speed (km/h and mph), an arc gauge scaled to the forward top speed, drive direction (D / R / N), and a DRIFT badge.
  * No RPM and no gear are shown, because the model does not simulate them.
  */
+/** A short driver notice (too slow to jump the ramp). Shown for a few seconds, then hidden. */
+function LaunchNotice() {
+  const notice = useAppStore((state) => state.notice);
+  const [shownId, setShownId] = useState<number | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    setShownId(notice.id);
+    const timer = window.setTimeout(() => setShownId(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  if (!notice || shownId !== notice.id) return null;
+  return (
+    <div className="launch-notice" role="status">
+      {notice.text}
+    </div>
+  );
+}
+
 export function Hud({ onAction, onLeave }: HudProps) {
   const speedKph = useAppStore((state) => state.hud.speedKph);
   const speedMph = useAppStore((state) => state.hud.speedMph);
@@ -28,6 +46,8 @@ export function Hud({ onAction, onLeave }: HudProps) {
   const direction = useAppStore((state) => state.hud.direction);
   const drifting = useAppStore((state) => state.hud.drifting);
   const paused = useAppStore((state) => state.paused);
+  const throttle = useAppStore((state) => state.hud.throttle);
+  const airborne = useAppStore((state) => state.hud.airborne);
 
   // Buttons take focus on click. Blur them so Space and arrow keys still reach the driving controls.
   const press = (action: GameAction) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -53,6 +73,7 @@ export function Hud({ onAction, onLeave }: HudProps) {
 
   return (
     <>
+      <LaunchNotice />
       <div className="hud">
         <div className="hud-cluster">
           <svg className="hud-gauge" viewBox="0 0 120 120" aria-hidden="true">
@@ -80,6 +101,15 @@ export function Hud({ onAction, onLeave }: HudProps) {
         {drifting ? (
           <div className="hud-drift" role="status">
             DRIFT
+          </div>
+        ) : null}
+        {airborne ? (
+          <div className="hud-accelerator" role="status" aria-label="Accelerator">
+            <span className="hud-accelerator-label">Accelerator</span>
+            <div className="hud-accelerator-track">
+              <div className="hud-accelerator-fill" style={{ height: `${Math.round(Math.min(Math.max(throttle, 0), 1) * 100)}%` }} />
+            </div>
+            <span className="hud-accelerator-value">{Math.round(Math.min(Math.max(throttle, 0), 1) * 100)}%</span>
           </div>
         ) : null}
         <ControlsInfo classPrefix="hud" />
