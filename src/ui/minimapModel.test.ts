@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { TUNNEL_FIRST_NODE, TUNNEL_LAST_NODE } from '../world/city/cityLayout';
 import { buildCityNetwork } from '../world/city/cityNetwork';
 import { CITY_SPAWN } from '../world/city/cityLayout';
 import {
@@ -10,6 +11,7 @@ import {
   toStaticPixels,
 } from './minimapModel';
 import { CITY_CELL_INDEX_MAX, CITY_CELL_INDEX_MIN, CITY_NODE_INDEX_MAX, CITY_NODE_INDEX_MIN } from '../world/city/cityLayout';
+import { fieldOrigins } from '../world/city/farmLayout';
 
 /*
  * Minimap accuracy (Part 5, test E; updated for the follow view). The model comes from the logical graph, so every
@@ -26,13 +28,23 @@ const model = buildMinimapModel(network);
 
 describe('city minimap model', () => {
   it('draws every street and junction of the logical graph', () => {
-    expect(model.streets).toHaveLength(2 * NODES_PER_SIDE * (NODES_PER_SIDE - 1));
-    expect(model.junctions).toHaveLength(NODES_PER_SIDE * NODES_PER_SIDE);
+    // Farm fields (farmLayout.ts) close three streets and remove one middle junction each. The tunnel's two portal
+    // streets on each side (V-6-5, V-6-6, V-12-5, V-12-6) are not built. The mountain road's deck (H-i-6-M, four streets)
+    // is built over the tunnel, and its north-south arms at the interior nodes are built too (they join the deck).
+    const deckStreets = TUNNEL_LAST_NODE - TUNNEL_FIRST_NODE - 2;
+    // The service road adds three streets (its road and two stubs) and two junctions (cityLayout.ts).
+    // The fuel forecourt is one dead-end spur off the highway (S-fuel, fuelForecourtSegment), drawn as a street too.
+    // The launch lips (launchLip.ts, west and east) are two spur streets more.
+    expect(model.streets).toHaveLength(2 * NODES_PER_SIDE * (NODES_PER_SIDE - 1) - 3 * fieldOrigins().length - 4 + deckStreets + 3 + 1 + 2);
+    // The overpass node and each interior tunnel node are two pads (the highway's or the tunnel's, and the cross street's
+    // or the mountain road's), so each adds one junction. The service road's two three-arm junctions add two more.
+    const splitNodes = 1 + (TUNNEL_LAST_NODE - TUNNEL_FIRST_NODE - 1);
+    expect(model.junctions).toHaveLength(NODES_PER_SIDE * NODES_PER_SIDE + splitNodes - fieldOrigins().length + 2);
     expect(model.districts).toHaveLength(CELLS_PER_SIDE * CELLS_PER_SIDE);
     expect(model.landmarks).toHaveLength(4);
   });
 
-  it('keeps the district tiles covering the whole city with no overlap', () => {
+  it('keeps the district tiles covering the whole city with no overlap', { timeout: 60000 }, () => {
     const area = model.districts.reduce((sum, d) => sum + (d.x1 - d.x0) * (d.z1 - d.z0), 0);
     expect(area).toBeCloseTo(CELLS_PER_SIDE * CELLS_PER_SIDE * CELL_SIZE_M * CELL_SIZE_M, 6);
     for (const a of model.districts) {

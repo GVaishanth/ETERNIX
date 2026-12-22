@@ -1,24 +1,50 @@
 import { describe, expect, it } from 'vitest';
-import { buildCityNetwork } from '../world/city/cityNetwork';
+import { buildLoopCityNetwork } from '../world/city/cityNetwork';
 import { buildLaneGraph, type LaneGraph } from '../traffic/laneGraph';
 import { buildRaceRoute, type RouteIssueCode } from './raceRoute';
-import { SPRINT_EASTSIDE } from './raceEvents';
 import type { RaceEventDefinition } from './raceTypes';
 
 function freshGraph(): LaneGraph {
-  return buildLaneGraph(buildCityNetwork());
+  return buildLaneGraph(buildLoopCityNetwork());
 }
+
+/**
+ * A fixed sprint used only by these validation checks: the Eastside run as it was first laid out (south-west street to
+ * the south-east junction). It is a fixture, not content, so the race content can change without breaking these tests.
+ */
+const FIXTURE_SPRINT: RaceEventDefinition = {
+  id: 'fixture-sprint',
+  name: 'Fixture Sprint',
+  type: 'sprint',
+  summary: 'Validation fixture.',
+  difficulty: 2,
+  start: { id: 'start', label: 'Start', laneId: 'H-0-0:F:0', s: 65 },
+  checkpoints: [
+    { id: 'cp-1', label: 'Checkpoint 1', laneId: 'H-2-0:F:0', s: 90 },
+    { id: 'cp-2', label: 'Checkpoint 2', laneId: 'V-3-1:F:0', s: 90 },
+  ],
+  finish: { id: 'finish', label: 'Finish', laneId: 'H-3-2:F:0', s: 90 },
+  laps: 1,
+  opponentCount: 9,
+  opponentTopSpeedMps: 28,
+  timeLimitSeconds: 240,
+  rewardCredits: 300,
+  marker: { laneId: 'H-0-0:F:0', s: 65, sideOffsetMeters: -11.5 },
+};
 
 function withEvent(patch: Partial<RaceEventDefinition>): RaceEventDefinition {
-  return { ...SPRINT_EASTSIDE, ...patch };
+  return { ...FIXTURE_SPRINT, ...patch };
 }
 
-function codes(event: RaceEventDefinition, graph: LaneGraph = freshGraph()): RouteIssueCode[] {
+// Built once: each validation reads the graph and does not change it.
+const sharedGraph: LaneGraph = freshGraph();
+
+function codes(event: RaceEventDefinition, graph: LaneGraph = sharedGraph): RouteIssueCode[] {
   return buildRaceRoute(event, graph).issues.map((issue) => issue.code);
 }
 
-describe('route validation: the Eastside Sprint on the city graph', () => {
-  const result = buildRaceRoute(SPRINT_EASTSIDE, freshGraph());
+describe('route validation: the fixture sprint on the loop graph', () => {
+  const result = buildRaceRoute(FIXTURE_SPRINT, freshGraph());
 
   it('is valid with no issues', () => {
     expect(result.issues).toEqual([]);
@@ -120,7 +146,7 @@ describe('route validation: diagnostics for invalid events', () => {
     const broken = graph.byId.get('H-2-0:F:0');
     expect(broken).toBeDefined();
     broken!.successorIds = [];
-    expect(codes(SPRINT_EASTSIDE, graph)).toContain('leg-unreachable');
+    expect(codes(FIXTURE_SPRINT, graph)).toContain('leg-unreachable');
   });
 
   it('refuses a sprint with more than one lap', () => {

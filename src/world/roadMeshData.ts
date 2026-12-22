@@ -1,6 +1,5 @@
 import type { Vec3 } from '../core/types';
-import { ROAD_NETWORK_CONFIG } from '../config/roadConfig';
-import { NETWORK_BOUNDARY_HALF_WIDTH_METERS, NETWORK_ROAD_HALF_WIDTH_METERS } from '../config/roadConfig';
+import { HIGHWAY_ROAD_HALF_WIDTH_METERS, ROAD_NETWORK_CONFIG } from '../config/roadConfig';
 import { offsetPoint, sampleAtDistance } from './roadGeometry';
 import type { RoadNetwork, RoadSegment } from './roadTypes';
 
@@ -153,6 +152,82 @@ function ribbon(
   }
 }
 
+/*
+ * Dirt surface. Uneven: humps along the road and two wheel ruts across it, so no dirt road is a flat sheet. The height
+ * is added to the lane's own height, and it stays between DIRT_MIN_M and the top of the humps, so the surface never
+ * sinks through the ground. It is visual only: the lane and the car keep the lane height.
+ */
+const DIRT_BASE_M = 0.04;
+const DIRT_HUMP_M = 0.035;
+const DIRT_RUT_M = 0.03;
+const DIRT_MIN_M = 0.01;
+const DIRT_ACROSS_STRIPS = 6;
+
+/** Surface height above the lane at arc length s and lateral offset t (metres right of the centreline). */
+export function dirtSurfaceHeight(s: number, lateral: number, roadHalf: number, phase: number): number {
+  const humps = DIRT_HUMP_M * (0.5 + 0.5 * Math.sin(s * 0.23 + phase) * Math.cos(lateral * 1.7 + phase * 0.5));
+  let rut = 0;
+  for (const centre of [-roadHalf * 0.45, roadHalf * 0.45]) {
+    rut += DIRT_RUT_M * Math.exp(-(((lateral - centre) / 0.9) ** 2));
+  }
+  return Math.max(DIRT_MIN_M, DIRT_BASE_M + humps - rut);
+}
+
+/** A stable phase per segment, so each dirt road has its own bumps and does not repeat its neighbour's. */
+function dirtPhase(segmentId: string): number {
+  let hash = 0;
+  for (let k = 0; k < segmentId.length; k += 1) hash = (hash * 31 + segmentId.charCodeAt(k)) % 100003;
+  return (hash / 100003) * 2 * Math.PI;
+}
+
+/** The dirt road's surface, as a grid of quads along the road and across it. Each quad's normal follows its own slope. */
+function dirtRibbon(acc: MeshAccumulator, segment: RoadSegment, roadHalf: number, maxStep: number): void {
+  const line = segment.centerline;
+  const L = segment.lengthMeters;
+  if (!line || !(L > 0)) return;
+  const along = Math.max(1, Math.ceil(L / maxStep));
+  const phase = dirtPhase(segment.id);
+  const grid: Vec3[][] = [];
+  for (let a = 0; a <= along; a += 1) {
+    const s = (L * a) / along;
+    const sample = sampleAtDistance(line, s);
+    const row: Vec3[] = [];
+    for (let b = 0; b <= DIRT_ACROSS_STRIPS; b += 1) {
+      const t = -roadHalf + (2 * roadHalf * b) / DIRT_ACROSS_STRIPS;
+      row.push(at(sample.point, sample.heading, t, dirtSurfaceHeight(s, t, roadHalf, phase)));
+    }
+    grid.push(row);
+  }
+  for (let a = 0; a < along; a += 1) {
+    for (let b = 0; b < DIRT_ACROSS_STRIPS; b += 1) {
+      const p0 = grid[a]?.[b];
+      const p1 = grid[a]?.[b + 1];
+      const p2 = grid[a + 1]?.[b + 1];
+      const p3 = grid[a + 1]?.[b];
+      if (!p0 || !p1 || !p2 || !p3) continue;
+      const ux = p2.x - p0.x;
+      const uy = p2.y - p0.y;
+      const uz = p2.z - p0.z;
+      const vx = p3.x - p1.x;
+      const vy = p3.y - p1.y;
+      const vz = p3.z - p1.z;
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      const length = Math.hypot(nx, ny, nz) || 1;
+      nx /= length;
+      ny /= length;
+      nz /= length;
+      if (ny < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+      acc.addQuad(p0, p1, p2, p3, { x: nx, y: ny, z: nz });
+    }
+  }
+}
+
 /** A straight line across the road at arc length s, at a given heading, from offset a to offset b. */
 function crossBar(acc: MeshAccumulator, point: Vec3, heading: number, a: number, b: number, y: number, depth: number, normal: Vec3): void {
   const forwardDepth = depth / 2;
@@ -185,6 +260,35 @@ function dashedRibbon(
     const end = Math.min(s + dash, endS);
     ribbon(acc, segment, s, end, offsetA, offsetB, y, maxStep);
   }
+}
+
+/**
+ * A junction pad that joins two east-west highway arms and nothing else: the tunnel's pads and the two portal pads. Its
+ * width is the highway's, so it is drawn as a straight continuation of the highway, not as a city crossing.
+ */
+function isHighwayThroughPad(segment: RoadSegment): boolean {
+  if (segment.kind !== 'junction' || !segment.junction) return false;
+  if (Math.abs(segment.roadWidthMeters / 2 - HIGHWAY_ROAD_HALF_WIDTH_METERS) > 1e-6) return false;
+  return segment.ports.length === 2 && segment.ports.every((port) => port.id === 'east' || port.id === 'west');
+}
+
+/** A straight strip along x, from x0 to x1, between z offsets zA and zB, at height y. */
+function straightStrip(acc: MeshAccumulator, x0: number, x1: number, zA: number, zB: number, y: number): void {
+  acc.addQuad({ x: x0, y, z: zA }, { x: x1, y, z: zA }, { x: x1, y, z: zB }, { x: x0, y, z: zB }, UP);
+}
+
+/** Dashes along x, from x0 to x1, with the highway's dash length and gap. */
+function straightDashes(
+  acc: MeshAccumulator,
+  x0: number,
+  x1: number,
+  zA: number,
+  zB: number,
+  y: number,
+  dash: number,
+  gap: number,
+): void {
+  for (let x = x0; x < x1; x += dash + gap) straightStrip(acc, x, Math.min(x + dash, x1), zA, zB, y);
 }
 
 function isRailSegment(segment: RoadSegment): boolean {
@@ -227,53 +331,18 @@ export interface RoadMeshOptions {
 }
 
 /** Builds all road meshes. Deterministic. Call once per network, never per frame. */
-/**
- * Barriers around a junction pad. Each compass side is either an arm mouth (road width at its centre, left open) or a
- * closed side (a barrier across the whole edge). A side with an arm gets barriers on the two shoulder strips beside
- * the mouth, which is where the arm's own guardrails end.
- */
-function junctionBarriers(
-  rails: MeshAccumulator,
-  segment: RoadSegment,
-  roadHalf: number,
-  boundaryHalf: number,
-  railBase: number,
-  railTop: number,
-): void {
-  const junction = segment.junction;
-  if (!junction) return;
-  const c = junction.centre;
-  const h = junction.halfSizeMeters;
-  const sides: Array<{ port: string; n: Vec3 }> = [
-    { port: 'north', n: { x: 0, y: 0, z: 1 } },
-    { port: 'east', n: { x: 1, y: 0, z: 0 } },
-    { port: 'south', n: { x: 0, y: 0, z: -1 } },
-    { port: 'west', n: { x: -1, y: 0, z: 0 } },
-  ];
-  const span = (side: Vec3, t0: number, t1: number): void => {
-    // Tangent along the edge, to the right of the outward normal.
-    const tg: Vec3 = { x: -side.z, y: 0, z: side.x };
-    // Heights are offsets above the junction's own height.
-    const point = (t: number, y: number): Vec3 => ({
-      x: c.x + side.x * h + tg.x * t,
-      y: c.y + y,
-      z: c.z + side.z * h + tg.z * t,
-    });
-    const inward: Vec3 = { x: -side.x, y: 0, z: -side.z };
-    rails.addQuad(point(t0, railBase), point(t1, railBase), point(t1, railTop), point(t0, railTop), inward);
-  };
-  for (const side of sides) {
-    const hasArm = segment.ports.some((port) => port.id === side.port);
-    if (!hasArm) {
-      span(side.n, -boundaryHalf, boundaryHalf);
-      continue;
-    }
-    span(side.n, roadHalf, boundaryHalf);
-    span(side.n, -boundaryHalf, -roadHalf);
-  }
+export function buildRoadMeshData(network: RoadNetwork, options: RoadMeshOptions = {}): RoadMeshData {
+  const steps = roadMeshDataSteps(network, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 }
 
-export function buildRoadMeshData(network: RoadNetwork, options: RoadMeshOptions = {}): RoadMeshData {
+/**
+ * The same build as buildRoadMeshData, as a sequence of steps: it yields before each emitted segment, so a caller can
+ * spread a chunk's build over several frames. The final step's value is the result, identical to the synchronous build.
+ */
+export function* roadMeshDataSteps(network: RoadNetwork, options: RoadMeshOptions = {}): Generator<void, RoadMeshData, void> {
   const emit = options.emitIds;
   const prepared = options.prepared ?? prepareRoadInput(network);
   const asphalt = new MeshAccumulator();
@@ -285,25 +354,77 @@ export function buildRoadMeshData(network: RoadNetwork, options: RoadMeshOptions
   const posts: PostInstance[] = [];
 
   const cfg = ROAD_NETWORK_CONFIG;
-  const roadHalf = NETWORK_ROAD_HALF_WIDTH_METERS;
-  const boundaryHalf = NETWORK_BOUNDARY_HALF_WIDTH_METERS;
-  const laneWidth = cfg.laneWidthMeters;
   const maxStep = cfg.maxSampleSpacingMeters;
 
   for (const segment of network.segments) {
     if (emit && !emit.has(segment.id)) continue;
+    yield;
+    // Each segment has its own cross-section: a highway has more lanes than a city street.
+    const roadHalf = segment.roadWidthMeters / 2;
+    const boundaryHalf = segment.boundaryHalfWidthMeters;
+    const laneWidth = segment.laneWidthMeters;
     if (segment.kind === 'junction' && segment.junction) {
       const c = segment.junction.centre;
       const h = segment.junction.halfSizeMeters;
+      if (isHighwayThroughPad(segment)) {
+        // A highway pad that joins two east-west highway arms, including the tunnel's pads and the portal pads. It is a
+        // straight continuation of the highway, so its outer band (road edge to boundary) is the highway shoulder, with a
+        // guardrail on each long edge, and its lane lines run straight through. Visual only: the drivable region
+        // (roadBoundary.ts) is still the pad square, so nothing here changes the physics.
+        const x0 = c.x - h;
+        const x1 = c.x + h;
+        asphalt.addQuad(
+          { x: x0, y: c.y, z: c.z - roadHalf },
+          { x: x1, y: c.y, z: c.z - roadHalf },
+          { x: x1, y: c.y, z: c.z + roadHalf },
+          { x: x0, y: c.y, z: c.z + roadHalf },
+          UP,
+        );
+        for (const side of [1, -1]) {
+          const zRoad = c.z + side * roadHalf;
+          const zEdge = c.z + side * h;
+          shoulders.addQuad(
+            { x: x0, y: c.y + cfg.shoulderYMeters, z: zRoad },
+            { x: x1, y: c.y + cfg.shoulderYMeters, z: zRoad },
+            { x: x1, y: c.y + cfg.shoulderYMeters, z: zEdge },
+            { x: x0, y: c.y + cfg.shoulderYMeters, z: zEdge },
+            UP,
+          );
+          // The guardrail stands on the pad's long edge, facing the road, as the highway's does on its boundary.
+          const inward: Vec3 = { x: 0, y: 0, z: -side };
+          rails.addQuad(
+            { x: x0, y: c.y + cfg.guardrailBaseMeters, z: zEdge },
+            { x: x0, y: c.y + cfg.guardrailHeightMeters, z: zEdge },
+            { x: x1, y: c.y + cfg.guardrailHeightMeters, z: zEdge },
+            { x: x1, y: c.y + cfg.guardrailBaseMeters, z: zEdge },
+            inward,
+          );
+        }
+        // Lane lines run straight through the pad, as they do on the highway: the double yellow centre, the white edge
+        // lines, and the dashed dividers between same-direction lanes. Each is a straight strip along x.
+        const markY = c.y + cfg.markingYMeters;
+        const lw = cfg.lineWidthMeters;
+        const edgeOffset = roadHalf - cfg.edgeLineInsetMeters;
+        for (const side of [1, -1]) {
+          const cy = side * cfg.centerLineOffsetMeters;
+          straightStrip(yellow, x0, x1, c.z + cy - lw / 2, c.z + cy + lw / 2, markY);
+          const ey = side * edgeOffset;
+          straightStrip(white, x0, x1, c.z + ey - lw / 2, c.z + ey + lw / 2, markY);
+          for (let k = 1; k < segment.laneCount / 2; k += 1) {
+            const d = side * k * segment.laneWidthMeters;
+            straightDashes(white, x0, x1, c.z + d - lw / 2, c.z + d + lw / 2, markY, cfg.dashLengthMeters, cfg.dashGapMeters);
+          }
+        }
+        continue;
+      }
       // The pad sits at the junction's own height. A junction is a single flat square.
       const sw: Vec3 = { x: c.x - h, y: c.y, z: c.z - h };
       const se: Vec3 = { x: c.x + h, y: c.y, z: c.z - h };
       const ne: Vec3 = { x: c.x + h, y: c.y, z: c.z + h };
       const nw: Vec3 = { x: c.x - h, y: c.y, z: c.z + h };
       asphalt.addQuad(sw, se, ne, nw, UP);
-      // Barriers on every pad edge that is not an open road mouth. The boundary is the pad square, so each edge the
-      // car cannot leave through must have a visible barrier. A mouth is the road width at the centre of an arm.
-      junctionBarriers(rails, segment, roadHalf, boundaryHalf, cfg.guardrailBaseMeters, cfg.guardrailHeightMeters);
+      // No barrier is drawn on a pad edge. The drivable boundary is still the pad square (roadBoundary.ts), so the car is
+      // held to it; the kerb and the walk fill mark the corners instead.
       continue;
     }
     if (!isRailSegment(segment)) continue;
@@ -312,7 +433,8 @@ export function buildRoadMeshData(network: RoadNetwork, options: RoadMeshOptions
     const L = segment.lengthMeters;
 
     // Asphalt: centre to roadHalf, both sides (one ribbon from -roadHalf to +roadHalf).
-    ribbon(segment.surface === 'dirt' ? dirt : asphalt, segment, 0, L, -roadHalf, roadHalf, 0, maxStep);
+    if (segment.surface === 'dirt') dirtRibbon(dirt, segment, roadHalf, maxStep);
+    else ribbon(asphalt, segment, 0, L, -roadHalf, roadHalf, 0, maxStep);
     // Shoulders: from the road edge to the boundary, both sides, a little below the road.
     ribbon(shoulders, segment, 0, L, roadHalf, boundaryHalf, cfg.shoulderYMeters, maxStep);
     ribbon(shoulders, segment, 0, L, -boundaryHalf, -roadHalf, cfg.shoulderYMeters, maxStep);
@@ -326,9 +448,11 @@ export function buildRoadMeshData(network: RoadNetwork, options: RoadMeshOptions
     const edge = roadHalf - cfg.edgeLineInsetMeters;
     ribbon(paintWhite, segment, 0, L, edge - lw / 2, edge + lw / 2, markY, maxStep);
     ribbon(paintWhite, segment, 0, L, -edge - lw / 2, -edge + lw / 2, markY, maxStep);
-    // Dashed lane dividers between lanes of the same direction (at ±laneWidth on a 2-lane-per-way road).
-    for (const divider of [laneWidth, -laneWidth]) {
-      dashedRibbon(paintWhite, segment, divider - lw / 2, divider + lw / 2, markY, cfg.dashLengthMeters, cfg.dashGapMeters, maxStep);
+    // Dashed lane dividers between lanes of the same direction: one at each lane edge inside the road (a highway has two).
+    for (let k = 1; k < segment.laneCount / 2; k += 1) {
+      for (const divider of [k * laneWidth, -k * laneWidth]) {
+        dashedRibbon(paintWhite, segment, divider - lw / 2, divider + lw / 2, markY, cfg.dashLengthMeters, cfg.dashGapMeters, maxStep);
+      }
     }
     // Double yellow centre line: two solid lines either side of the centre.
     const c0 = cfg.centerLineOffsetMeters;
@@ -414,7 +538,8 @@ export function buildRoadMeshData(network: RoadNetwork, options: RoadMeshOptions
   // Start line across every lane, at the circuit start (z = 0). Its heading is S1's heading.
   const start = network.segments.find((segment) => segment.id === 'S1');
   if (start?.centerline && (!emit || emit.has('S1'))) {
-    crossBar(white, start.ports[0]?.position ?? { x: 0, y: 0, z: 0 }, start.centerline.headings[0] ?? 0, -roadHalf, roadHalf, cfg.markingYMeters, 0.6, UP);
+    const startHalf = start.roadWidthMeters / 2;
+    crossBar(white, start.ports[0]?.position ?? { x: 0, y: 0, z: 0 }, start.centerline.headings[0] ?? 0, -startHalf, startHalf, cfg.markingYMeters, 0.6, UP);
   }
 
   return {

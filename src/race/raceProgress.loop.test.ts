@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WORLD_WRAP_CONFIG } from '../config/worldWrapConfig';
 import { buildLaneGraph } from '../traffic/laneGraph';
 import { buildCityNetwork, buildLoopCityNetwork } from '../world/city/cityNetwork';
+import { CITY_NODE_INDEX_MAX, CITY_NODE_INDEX_MIN, nodeX } from '../world/city/cityLayout';
 import { CAREER_RACE_EVENTS } from '../career/careerRaces';
 import { CIRCUIT_BLOCK, SEAM_SPRINT, SPRINT_EASTSIDE } from './raceEvents';
 import { buildRaceRoute, type RaceRoute } from './raceRoute';
@@ -71,17 +72,42 @@ describe('race routes on the loop', () => {
     expect(finiteCircuit.periodMeters).toBeUndefined();
   });
 
-  it('keeps the existing loop race routes inside the base domain (the seam route is tested below)', () => {
-    const half = PERIOD / 2;
-    // The Seam Run crosses the seam on purpose, so it is left out here. The seam tests above and below cover it.
-    const crossesSeam = new Set(['career-seam-race']);
-    for (const event of [SPRINT_EASTSIDE, CIRCUIT_BLOCK, ...CAREER_RACE_EVENTS.filter((race) => !crossesSeam.has(race.id))]) {
+  it('keeps the existing loop race routes inside the base domain (the seam routes are tested below)', () => {
+    // The base domain is the city's wrap range: nodes CITY_NODE_INDEX_MIN to CITY_NODE_INDEX_MAX (one period).
+    // Lanes sit a few metres off the node lines (the road's half-width), so the domain has a 25 m margin.
+    const lo = nodeX(CITY_NODE_INDEX_MIN) - 25;
+    const hi = nodeX(CITY_NODE_INDEX_MAX) + 25;
+    // The seam routes cross the seam on purpose, so they are checked in the seam tests instead.
+    const seamRoutes = new Set(['career-highway-run-race', 'seam-sprint']);
+    const inside = CAREER_RACE_EVENTS.filter((event) => !seamRoutes.has(event.id));
+    for (const event of [SPRINT_EASTSIDE, CIRCUIT_BLOCK, ...inside]) {
       const route = routeOf(event, loopGraph);
       for (let i = 0; i < route.polyline.xs.length; i += 1) {
-        expect(Math.abs(route.polyline.xs[i] ?? Infinity), `${event.id} x at ${i}`).toBeLessThan(half);
-        expect(Math.abs(route.polyline.zs[i] ?? Infinity), `${event.id} z at ${i}`).toBeLessThan(half);
+        expect(route.polyline.xs[i] ?? NaN, `${event.id} x at ${i}`).toBeGreaterThanOrEqual(lo);
+        expect(route.polyline.xs[i] ?? NaN, `${event.id} x at ${i}`).toBeLessThan(hi);
+        expect(route.polyline.zs[i] ?? NaN, `${event.id} z at ${i}`).toBeGreaterThanOrEqual(lo);
+        expect(route.polyline.zs[i] ?? NaN, `${event.id} z at ${i}`).toBeLessThan(hi);
       }
     }
+  });
+
+  it('the highway run is a valid loop route that crosses the east seam on row 14 and keeps its gates in order', () => {
+    const event = CAREER_RACE_EVENTS.find((candidate) => candidate.id === 'career-highway-run-race');
+    if (!event) throw new Error('career-highway-run-race is missing');
+    const route = routeOf(event, loopGraph);
+    expect(route.periodMeters).toBe(PERIOD);
+    // The run crosses the seam on row 14: H-23-14 (node 23, last east of the seam) is followed by H--6-14 (node -6, west of it).
+    expect(route.laneIds).toContain('H-23-14:F:0');
+    expect(route.laneIds).toContain('H--6-14:F:0');
+    let jumps = 0;
+    for (let i = 1; i < route.polyline.xs.length; i += 1) {
+      const step = Math.hypot((route.polyline.xs[i] ?? 0) - (route.polyline.xs[i - 1] ?? 0), (route.polyline.zs[i] ?? 0) - (route.polyline.zs[i - 1] ?? 0));
+      if (step > PERIOD / 2) jumps += 1;
+    }
+    expect(jumps).toBe(1);
+    // The toll gate, two checkpoints, and the finish.
+    expect(route.gates.map((g) => g.id)).toEqual(['cp-1', 'cp-2', 'cp-3', 'finish']);
+    expect(route.gates[0]?.routeDistanceMeters ?? 0).toBeGreaterThan(200);
   });
 
   it('gives the same route length on the loop as on the finite city', () => {
@@ -91,7 +117,12 @@ describe('race routes on the loop', () => {
   it('the seam sprint is a valid loop route that crosses the east seam, with its gate after the seam', () => {
     const route = routeOf(SEAM_SPRINT, loopGraph);
     expect(route.periodMeters).toBe(PERIOD);
-    expect(route.laneIds).toContain('J--4-1:west>east:0');
+    // The sprint starts three streets short of the seam (H-20-5, H-21-5, H-22-5). It crosses at node 24 = node -6: H-23-5, then
+    // the junction J--6-5 turning north (west>north), then J--6-6 turning east, and on along H--6-6.
+    expect(route.laneIds).toContain('H-23-5:F:0');
+    expect(route.laneIds).toContain('H--6-6:F:0');
+    // The seam junction turns north at the crossing: J--6-5 west>north.
+    expect(route.laneIds).toContain('J--6-5:west>north:0');
     // The polyline steps from one side of the seam to the other once: a single segment about one period long.
     let jumps = 0;
     for (let i = 1; i < route.polyline.xs.length; i += 1) {
@@ -135,8 +166,17 @@ describe('the seam sprint at the seam', () => {
   });
 
   it('the route distance grows across the seam: the far side is later on the route', () => {
-    const before = nearestRouteSample(route, 1150, -201.8, null);
-    const after = nearestRouteSample(route, -1150, -201.8, null);
+    // The points either side of the seam, taken from the route itself: the last point before the jump, and a few metres past
+    // it. The first point after the jump is the same place as the last one before it, so it has the same route distance.
+    const xs = route.polyline.xs;
+    const zs = route.polyline.zs;
+    let seamAt = -1;
+    for (let i = 1; i < xs.length; i += 1) {
+      if (Math.abs((xs[i] ?? 0) - (xs[i - 1] ?? 0)) > PERIOD / 2) seamAt = i;
+    }
+    expect(seamAt).toBeGreaterThan(0);
+    const before = nearestRouteSample(route, xs[seamAt - 1] ?? 0, zs[seamAt - 1] ?? 0, null);
+    const after = nearestRouteSample(route, xs[seamAt + 2] ?? 0, zs[seamAt + 2] ?? 0, null);
     expect(before).not.toBeNull();
     expect(after).not.toBeNull();
     expect(before?.distance ?? Infinity).toBeLessThan(1);
@@ -209,5 +249,62 @@ describe('race progress on the loop', () => {
     const drive = driveLap(loopSprint, () => NONE);
     expect(drive.racer.finished).toBe(true);
     expect(drive.events.filter((e) => e.kind === 'finished')).toHaveLength(1);
+  });
+});
+
+describe('the Barn Run finish, on the base-domain edge', () => {
+  // The finish line sits exactly on the base origin, and its lanes run up to 10 m south of it. The progress code folds
+  // the car into the base domain, so a car on those lanes is presented at about z = 4390, while the gate and the route
+  // stay at z < -1600. Gate and route must be compared in one frame, or the finish is never acknowledged.
+  const barnEvent = CAREER_RACE_EVENTS.find((event) => event.id === 'career-barn-race');
+  if (!barnEvent) throw new Error('career-barn-race is missing');
+  const barn = routeOf(barnEvent, loopGraph);
+  const edge = WORLD_WRAP_CONFIG.baseOriginMeters;
+  const finishedRun = ['gate:cp-1', 'gate:cp-2', 'gate:finish', 'finished'];
+
+  it('the finish line is on the base edge, with lanes on the far side of that edge approaching it', () => {
+    const finish = barn.gates.find((gate) => gate.id === 'finish');
+    expect(finish?.z ?? NaN).toBeCloseTo(edge, 6);
+    const south = barn.polyline.zs.some((z, i) => z < edge - 0.5 && (barn.polyline.xs[i] ?? 0) > 3600);
+    expect(south).toBe(true);
+  });
+
+  it('a car on the lane south of the edge passes the three gates in order and finishes', () => {
+    const drive = driveLap(barn, () => NONE);
+    expect(summary(drive.events)).toEqual(finishedRun);
+    expect(drive.racer.finished).toBe(true);
+    expect(drive.racer.relocations).toBe(0);
+    expect(drive.racer.outOfOrderCount).toBe(0);
+  });
+
+  it('the same car one period north (the wrapped form of every lane point) finishes the same way', () => {
+    const drive = driveLap(barn, () => WHOLE_PERIOD_NORTH);
+    expect(summary(drive.events)).toEqual(finishedRun);
+    expect(drive.racer.relocations).toBe(0);
+  });
+
+  it('a car whose south-of-edge lane is presented one period north, and nothing else, finishes the same way', () => {
+    const drive = driveLap(barn, (i) => ((barn.polyline.zs[i] ?? 0) < edge ? { dx: 0, dz: PERIOD } : NONE));
+    expect(summary(drive.events)).toEqual(finishedRun);
+    expect(drive.racer.relocations).toBe(0);
+  });
+
+  it('the nearest route point agrees across the edge: the same place in either representation has the same route distance', () => {
+    const i = barn.polyline.zs.findIndex((z, k) => z < edge - 0.5 && (barn.polyline.xs[k] ?? 0) > 3700);
+    expect(i).toBeGreaterThan(0);
+    const x = barn.polyline.xs[i] ?? 0;
+    const z = barn.polyline.zs[i] ?? 0;
+    const raw = nearestRouteSample(barn, x, z, null);
+    const wrapped = nearestRouteSample(barn, x, z + PERIOD, null);
+    expect(raw?.distance ?? Infinity).toBeLessThan(0.01);
+    expect(wrapped?.distance ?? Infinity).toBeLessThan(0.01);
+    expect(Math.abs((wrapped?.d ?? NaN) - (barn.polyline.ds[i] ?? NaN))).toBeLessThan(0.01);
+  });
+
+  it('a non-seam control: the same route on the finite city passes the same gates in the same order', () => {
+    const finiteEvent = routeOf(barnEvent, finiteGraph);
+    const drive = driveLap(finiteEvent, () => NONE);
+    expect(summary(drive.events)).toEqual(finishedRun);
+    expect(drive.racer.relocations).toBe(0);
   });
 });

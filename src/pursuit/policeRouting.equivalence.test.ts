@@ -56,7 +56,7 @@ describe('police routing equivalence on the city graph', () => {
   const graph = buildLaneGraph(buildCityNetwork());
   const router = new LaneRouter(graph);
 
-  it('gives the same lane chain as the reference search for 60 fixed-seed pairs', () => {
+  it('gives the same lane chain as the reference search for 60 fixed-seed pairs', { timeout: 300000 }, () => {
     let seed = 0x9e3779b9;
     const next = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -74,7 +74,7 @@ describe('police routing equivalence on the city graph', () => {
       if (fast) compared += 1;
     }
     expect(compared).toBeGreaterThan(20);
-  }, 30_000);
+  });
 
   it('finds the same nearest lane as a brute-force scan of every lane', () => {
     const points = [

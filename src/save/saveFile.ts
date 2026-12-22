@@ -5,7 +5,7 @@
  * Format (schema version 2):
  *   {
  *     "schemaVersion": 2,
- *     "career": { "version": 1, "started": true, "reputation": 10, "completedEvents": [...], ... },
+ *     "career": { "version": 2, "started": true, "reputation": 10, "completedEvents": [...], ... },
  *     "garage": {
  *       "credits": 1500,
  *       "selectedVehicleId": "kestrel-hatch",

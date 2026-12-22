@@ -1,3 +1,4 @@
+import { buildSignalJunctions, signalApproaches, type SignalSource } from './trafficSignals';
 import type { LaneGraph } from './laneGraph';
 import { AmbientTrafficGenerator, type AmbientOptions } from './trafficAmbient';
 import { TrafficSpawner } from './trafficSpawner';
@@ -26,6 +27,12 @@ export function playerFootprintFromConfig(config: VehicleConfig): PlayerFootprin
   };
 }
 
+/** The signals of a lane graph: the junctions, and the approach lanes that stop at them. */
+function signalSourceFor(graph: LaneGraph): SignalSource {
+  const junctions = buildSignalJunctions(graph);
+  return { junctions: new Map(junctions.map((j) => [j.id, j])), approaches: signalApproaches(graph, junctions) };
+}
+
 export function createTrafficRuntime(
   network: RoadNetwork,
   graph: LaneGraph,
@@ -35,7 +42,7 @@ export function createTrafficRuntime(
   ambient: AmbientOptions | null = null,
 ): TrafficRuntime {
   return {
-    system: new TrafficSystem(network, graph, boundary, { playerFootprint }),
+    system: new TrafficSystem(network, graph, boundary, { playerFootprint, signals: signalSourceFor(graph) }),
     spawner: new TrafficSpawner(requests, ambient ? new AmbientTrafficGenerator(graph, ambient) : null),
   };
 }

@@ -2,7 +2,7 @@ import { buildGridSlots } from './grid';
 import { describe, expect, it } from 'vitest';
 import { RACE_MIN_RACERS, RACE_OPPONENT_CAPACITY, RACE_PLAYER_GRID_POSITION } from '../config/raceConfig';
 import { CAREER_CLOCK_RACE_ID, CAREER_RACE_EVENTS } from '../career/careerRaces';
-import { buildCityNetwork } from '../world/city/cityNetwork';
+import { buildLoopCityNetwork } from '../world/city/cityNetwork';
 import { buildLaneGraph, twinLaneId, type LaneGraph } from '../traffic/laneGraph';
 import { buildRaceRoute, type RaceRoute } from './raceRoute';
 import { LOOP_RACE_EVENTS, RACE_EVENTS, SPRINT_EASTSIDE } from './raceEvents';
@@ -45,7 +45,7 @@ describe('race field rules', () => {
 });
 
 describe('race grid order: the player starts 7th, with the faster rivals behind', () => {
-  const graph: LaneGraph = buildLaneGraph(buildCityNetwork());
+  const graph: LaneGraph = buildLaneGraph(buildLoopCityNetwork());
   const route = buildRaceRoute(SPRINT_EASTSIDE, graph).route as RaceRoute;
   /** The grid is built when the attempt starts, so each check starts one. */
   function startedDirector(): RaceDirector {
@@ -98,7 +98,7 @@ describe('race grid order: the player starts 7th, with the faster rivals behind'
 });
 
 describe('grid rows: every row sits on the route, on one of its two grid lanes', () => {
-  const graph: LaneGraph = buildLaneGraph(buildCityNetwork());
+  const graph: LaneGraph = buildLaneGraph(buildLoopCityNetwork());
   for (const event of RACE_EVENTS) {
     it(`${event.id}: each grid row is on the route's forward lane or its twin, at or after the lane start`, () => {
       const route = buildRaceRoute(event, graph).route as RaceRoute;
@@ -117,7 +117,7 @@ describe('grid rows: every row sits on the route, on one of its two grid lanes',
 });
 
 describe('grid order on every race: the player is 7th at the start', () => {
-  const graph: LaneGraph = buildLaneGraph(buildCityNetwork());
+  const graph: LaneGraph = buildLaneGraph(buildLoopCityNetwork());
   // Circuits start and finish on one line, so their grid runs back past the origin. Every race must still start in order.
   for (const event of [...RACE_EVENTS, ...LOOP_RACE_EVENTS, ...CAREER_RACE_EVENTS]) {
     if (event.opponentCount === 0) continue;
@@ -144,7 +144,7 @@ describe('grid order on every race: the player is 7th at the start', () => {
 });
 
 describe('race grid: the two forward lanes', () => {
-  const graph: LaneGraph = buildLaneGraph(buildCityNetwork());
+  const graph: LaneGraph = buildLaneGraph(buildLoopCityNetwork());
   // The grid uses the two lanes of the race direction, as the brief requires: F:0 and F:1 for an eastward or northward
   // start, R:0 and R:1 for a westward or southward one. Route lanes are not checked here.
   for (const event of [...RACE_EVENTS, ...LOOP_RACE_EVENTS, ...CAREER_RACE_EVENTS]) {

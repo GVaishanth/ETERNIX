@@ -2,6 +2,7 @@ import type { GameSimulation } from '../engine/gameSimulation';
 import type { RaceSnapshot } from '../state/raceStore';
 import { useRaceStore } from '../state/raceStore';
 import type { RaceController } from './raceController';
+import { RaceTelemetryRecorder, telemetryTargets, type TelemetryRow } from './qaRaceTelemetry';
 
 /*
  * Development-only read access for browser tests (Part 6). Installed only in DEV builds, from App. It exposes the race
@@ -68,7 +69,22 @@ export function installRaceDebug(target: Window, controller: RaceController, sim
   const debug = target.__STREET_RACER_DEBUG__;
   if (!debug) return () => undefined;
   debug.race = api;
+  // DEV only (Stage 31): read-only checkpoint telemetry. It observes the controller's snapshot and records transitions.
+  const recorder = new RaceTelemetryRecorder();
+  debug.raceTelemetry = (): TelemetryRow[] => recorder.rows.slice();
+  const unsubscribe = useRaceStore.subscribe((state) => {
+    const index = controller.activeIndex();
+    const entry = index >= 0 ? controller.entries[index] : undefined;
+    recorder.observe(state.snapshot, {
+      raceId: entry ? entry.event.id : null,
+      targets: entry ? telemetryTargets(entry.event, entry.route) : [],
+      readBar: () => target.__STREET_RACER_DEBUG__?.raceVisuals?.().gate ?? null,
+      wallMs: performance.now(),
+    });
+  });
   return () => {
+    unsubscribe();
     delete debug.race;
+    delete debug.raceTelemetry;
   };
 }

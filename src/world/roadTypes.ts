@@ -92,6 +92,16 @@ export interface RoadSegment {
   rightBoundary: BoundaryKind;
   /** Metadata for future AI and navigation. Not enforced by the vehicle yet. */
   speedLimitMps: number;
+  /**
+   * True for a tunnel street or junction pad. Its road is under the mountain, so the ground is not carved down to it:
+   * the mountain stays above the road. Absent for every road that is on the surface.
+   */
+  underground?: boolean;
+  /**
+   * The side of the road (+1 east, -1 west, for a north-south street) whose ground is a terrace: the ground drops to a shelf
+   * below the road, runs flat, then rises back to the natural slope. Absent for every road without a terrace.
+   */
+  terraceSide?: 1 | -1;
 }
 
 export interface RoadEndpoint {

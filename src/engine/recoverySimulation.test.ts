@@ -3,6 +3,7 @@ import { FIXED_STEP_SECONDS } from '../config/simulationConfig';
 import { VEHICLE_CONFIG } from '../config/vehicleConfig';
 import type { InputState } from '../core/types';
 import { getWorldDefinition } from '../world/worlds';
+import { roadElevationFor } from '../world/roadElevation';
 import { GameSimulation } from './gameSimulation';
 
 /*
@@ -50,8 +51,10 @@ describe('recovery in the simulation (test: world bounds)', () => {
 
   it('recovers a car that starts outside the world bounds, at once, onto a driving lane inside the city', () => {
     const world = getWorldDefinition('city');
+    // 200 m past the city's east edge. The city is 6 km now, so a fixed point such as (2000, 2000) can be inside it.
+    const outsideX = world.bounds ? world.bounds.maxX + 200 : 2000;
     const lost = new GameSimulation(VEHICLE_CONFIG, {
-      spawn: { position: { x: 2000, y: 0, z: 2000 }, yawRadians: 0 },
+      spawn: { position: { x: outsideX, y: 0, z: 0 }, yawRadians: 0 },
       boundary: world.boundary,
       recoveryLanes: world.lanes ? world.lanes.lanes : null,
     });
@@ -77,5 +80,32 @@ describe('recovery in the simulation (test: world bounds)', () => {
     // A simulation with no DEV pose refuses the reset.
     const plain = new GameSimulation(VEHICLE_CONFIG, { spawn: world.spawn, boundary: world.boundary });
     expect(plain.devReset()).toBe(false);
+  });
+});
+
+describe('the road above the tunnel, in the simulation', () => {
+  it('a car driven along the road above the tunnel stays at road height, and is never dropped to the tunnel floor', () => {
+    // The road above the bore is the highway row one row north of the tunnel (z = 600), at 20.8 m across nodes 8 to 10.
+    // No street crosses the tunnel, so a car on that road never meets a junction over the bore. It must stay at 20.8 m.
+    const world = getWorldDefinition('loop');
+    const sim = new GameSimulation(VEHICLE_CONFIG, {
+      spawn: { position: { x: 1300, y: 20.8, z: 600 }, yawRadians: Math.PI / 2 },
+      boundary: world.boundary,
+      recoveryLanes: world.lanes ? world.lanes.lanes : null,
+      elevation: world.lanes ? roadElevationFor(world.lanes) : null,
+    });
+    let lowest = Infinity;
+    let overBore = 0;
+    for (let i = 0; i < 12 / FRAME; i += 1) {
+      sim.update(FRAME, { steer: 0, throttle: 0.5, brake: 0, handbrake: 0 });
+      const state = sim.getRenderState();
+      if (state.position.x >= 1400 && state.position.x <= 1700) {
+        overBore += 1;
+        lowest = Math.min(lowest, state.position.y);
+      }
+    }
+    expect(overBore, 'the car reaches the bore').toBeGreaterThan(0);
+    expect(lowest, 'never dropped to the tunnel floor').toBeGreaterThan(20);
+    expect(sim.recoveryCount, 'not recovered').toBe(0);
   });
 });

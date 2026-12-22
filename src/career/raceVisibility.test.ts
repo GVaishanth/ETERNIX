@@ -36,21 +36,26 @@ function raceIdOf(eventId: string): string {
   return event.raceEventId;
 }
 
-/** A profile where every Division 1 event and cup score is done, and the division's champion is defeated. */
-function divisionOneComplete(): ProfileState {
+/** A profile where every event and cup score of a division is done, and the division's champion is defeated. */
+function completeDivision(divisionId: string): ProfileState {
   const base = startedProfile();
-  const d1 = division('division-1-street-origins');
+  const done = division(divisionId);
   const cupScores: Record<string, number> = { ...base.career.cupScores };
-  for (const cupId of d1.championshipIds) {
+  for (const cupId of done.championshipIds) {
     const cup = CHAMPIONSHIPS.find((candidate) => candidate.id === cupId);
     if (!cup) throw new Error(`test: no cup ${cupId}`);
     for (const eventId of cup.eventIds) cupScores[cupScoreKey(cupId, eventId)] = 1;
   }
-  const defeated = d1.championRivalId ? [...base.career.defeatedRivals, d1.championRivalId] : [...base.career.defeatedRivals];
+  const defeated = done.championRivalId ? [...base.career.defeatedRivals, done.championRivalId] : [...base.career.defeatedRivals];
   return {
     ...base,
-    career: { ...base.career, completedEvents: [...d1.eventIds], cupScores, defeatedRivals: defeated },
+    career: { ...base.career, completedEvents: [...done.eventIds], cupScores, defeatedRivals: defeated },
   };
+}
+
+/** A profile where every Division 1 event and cup score is done, and the division's champion is defeated. */
+function divisionOneComplete(): ProfileState {
+  return completeDivision('division-1-street-origins');
 }
 
 describe('career race visibility', () => {
@@ -98,6 +103,38 @@ describe('career race visibility', () => {
     // The fixture must unlock at least one Division 2 race, or this test proves nothing.
     expect(unlocked.length).toBeGreaterThan(0);
     for (const eventId of unlocked) expect(careerRaceVisible(raceIdOf(eventId), finished)).toBe(true);
+  });
+
+  it('locks the Division 3 highway races until all seven Division 2 career races are complete, then shows them', () => {
+    const d3Races = division('division-3-highway-collective').eventIds.map(raceIdOf);
+    expect(d3Races.length).toBe(7);
+    // Division 3 opens on Ren Adair's challenge, the Division 2 champion fight (the same way Division 2 opened on Mara).
+    const d2 = division('division-2-urban-syndicate');
+    expect(d2.championRivalId).toBe('ren-adair');
+    const full = completeDivision('division-2-urban-syndicate');
+    const notYet = {
+      ...full,
+      career: {
+        ...full.career,
+        completedEvents: full.career.completedEvents.filter((eventId) => eventId !== 'rival-adair-challenge'),
+        defeatedRivals: full.career.defeatedRivals.filter((rivalId) => rivalId !== 'ren-adair'),
+      },
+    };
+    for (const raceId of d3Races) {
+      expect(careerRaceVisible(raceId, notYet), raceId).toBe(false);
+      expect(careerRaceBlock(raceId, notYet), raceId).toMatch(/.+/);
+    }
+    // The gate is the whole division: one unfinished Division 2 race (here the Ridge Circuit) keeps Division 3 locked.
+    const noRidge = { ...full, career: { ...full.career, completedEvents: full.career.completedEvents.filter((eventId) => eventId !== 'career-ridge-circuit') } };
+    expect(careerRaceVisible(d3Races[0] as string, noRidge)).toBe(false);
+    // The Highway Run opens with the Division 2 champion. The Column Four Dash waits for the Highway Run to be completed.
+    const [highwayRun, columnDash] = d3Races as [string, string];
+    expect(careerRaceVisible(highwayRun, full)).toBe(true);
+    expect(careerRaceBlock(highwayRun, full)).toBeNull();
+    expect(careerRaceVisible(columnDash, full)).toBe(false);
+    const afterRun = { ...full, career: { ...full.career, completedEvents: [...full.career.completedEvents, 'career-highway-run'] } };
+    expect(careerRaceVisible(columnDash, afterRun)).toBe(true);
+    expect(careerRaceBlock(columnDash, afterRun)).toBeNull();
   });
 
   it('always shows free-roam races, even after every career race is retired', () => {

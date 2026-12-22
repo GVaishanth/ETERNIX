@@ -52,6 +52,12 @@ export interface CareerEventDefinition {
   readonly reputationReward: number;
   readonly prerequisites: readonly Prerequisite[];
   readonly objective: CareerObjective | null;
+  /**
+   * An open race. It is playable at any time, even before the career starts, has no prerequisites, and pays credits
+   * only (its reputation reward is 0). It is listed in its division's openEventIds, not eventIds, so it never counts
+   * toward the division's completion and is never retired with the division. Optional, default off.
+   */
+  readonly anytime?: boolean;
 }
 
 export interface RivalDefinition {
@@ -97,7 +103,10 @@ export interface DivisionDefinition {
   readonly status: DivisionStatus;
   /** Plain-language requirement, shown before the player commits. Text only; the checks live in the event prerequisites. */
   readonly requirementText: string;
+  /** The events the division needs. Completing all of them (and its cups and champion) completes the division. */
   readonly eventIds: readonly string[];
+  /** Open races: playable any time (see CareerEventDefinition.anytime). They do not count toward completion. Optional. */
+  readonly openEventIds?: readonly string[];
   readonly championshipIds: readonly string[];
   /** The rival who closes the division, or null. Must be defeated for the division to complete. */
   readonly championRivalId: string | null;

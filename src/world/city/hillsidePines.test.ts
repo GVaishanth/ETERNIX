@@ -11,12 +11,13 @@ import { buildCityInstances } from '../../render/cityInstances';
 import {
   CITY_CELL_INDEX_MAX,
   CITY_CELL_INDEX_MIN,
-  CITY_NODE_INDEX_MAX,
   HILLSIDE_CELL_COLUMNS,
+  HILLSIDE_CELL_ROWS,
   districtOfCell,
   isMountainCentreCell,
   nodeX,
-  nodeZ,
+  isTunnelStreet,
+  TUNNEL_FLOOR_METERS,
 } from './cityLayout';
 
 const loop: RoadNetwork = buildLoopCityNetwork();
@@ -26,7 +27,8 @@ const scenery = buildCityScenery(undefined, ground);
 /** The hillside cell that contains a point, from node positions. */
 function inHillsideCell(x: number, z: number): boolean {
   const i = Math.floor(x / 200) + 2;
-  return HILLSIDE_CELL_COLUMNS.includes(i) && z >= nodeZ(-4) && z < nodeZ(CITY_NODE_INDEX_MAX);
+  const j = Math.floor(z / 200) + 2;
+  return HILLSIDE_CELL_COLUMNS.includes(i) && j >= HILLSIDE_CELL_ROWS[0] && j <= HILLSIDE_CELL_ROWS[1];
 }
 
 describe('pine trees on the hillside', () => {
@@ -116,6 +118,12 @@ describe('street lamps on the hillside', () => {
   it('every lamp pole stands on the ground under it, and its head is the pole height above that', () => {
     let onSlope = 0;
     for (const lamp of scenery.lamps) {
+      // A lamp in the tunnel stands on the tunnel floor: the mountain above it is the roof, not the ground (tunnel.test.ts).
+      const tunnel = /^L-H-(-?\d+)-(-?\d+)-/.exec(lamp.id);
+      if (tunnel && isTunnelStreet(Number(tunnel[1]), Number(tunnel[2]))) {
+        expect(lamp.baseY, lamp.id).toBeCloseTo(TUNNEL_FLOOR_METERS, 9);
+        continue;
+      }
       expect(lamp.baseY, lamp.id).toBeCloseTo(ground.heightAt(lamp.x, lamp.z), 9);
       if (lamp.baseY > 0.5) onSlope += 1;
     }

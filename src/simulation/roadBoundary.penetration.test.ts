@@ -72,7 +72,8 @@ function driveInto(boundary: RoadBoundary, x: number, z: number, yaw: number): D
 
 /** Rows of the lattice (east-west streets) and columns, including the seam rows and columns and mid-block points. */
 const ROWS = [-1200, -400, 0, 1000];
-const COLUMNS = [-1195, -1150, -1000, -600, -200, 0, 200, 600, 1000, 1150, 1195];
+// The seam columns sit 5 m either side of the seam (SEAM_EAST = 4400, base -1600), and the rest span the 6 km domain.
+const COLUMNS = [-1595, -1150, -1000, -600, -200, 0, 200, 600, 1000, 1150, 1195, 3995, 4195, 4395];
 
 const loopBoundary = buildRoadBoundary(buildLoopCityNetwork());
 const finiteBoundary = buildRoadBoundary(buildCityNetwork());
@@ -138,8 +139,8 @@ describe('guardrail penetration', () => {
 
   it('the boundary and the finite and loop worlds agree on the rail position one period apart', () => {
     for (const z of [-400, 0]) {
-      const here = signedDistance(loopBoundary, 1190, z + 10.2).distance;
-      const there = signedDistance(loopBoundary, 1190 - PERIOD, z + 10.2).distance;
+      const here = signedDistance(loopBoundary, SEAM_EAST - 10, z + 10.2).distance;
+      const there = signedDistance(loopBoundary, SEAM_EAST - 10 - PERIOD, z + 10.2).distance;
       expect(here).toBeCloseTo(there, 9);
     }
   });

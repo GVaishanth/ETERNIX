@@ -47,15 +47,16 @@ export interface RoadDebugOverlayProps {
 
 export default function RoadDebugOverlay({ network }: RoadDebugOverlayProps) {
   const visible = useDiagnosticsStore((state) => state.roadDebug);
-  const data: RoadDebugData = useMemo(() => buildRoadDebugData(network), [network]);
+  // Built only while the overlay is visible. Hidden, it costs nothing: no geometry, no label canvases, no textures.
+  const data: RoadDebugData | null = useMemo(() => (visible ? buildRoadDebugData(network) : null), [network, visible]);
 
   const lineGeometries = useMemo(
     () =>
-      data.lines.map((buffer) => {
+      data ? data.lines.map((buffer) => {
         const geometry = new BufferGeometry();
         geometry.setAttribute('position', new BufferAttribute(buffer.positions, 3));
         return geometry;
-      }),
+      }) : [],
     [data],
   );
   const lineMaterials = useMemo(() => {
@@ -67,7 +68,7 @@ export default function RoadDebugOverlay({ network }: RoadDebugOverlayProps) {
   }, []);
   const labelSprites = useMemo(
     () =>
-      data.labels.map((label) => {
+      data ? data.labels.map((label) => {
         const texture = makeLabelTexture(label.text);
         const material = new SpriteMaterial({ map: texture, depthTest: false, transparent: true });
         const sprite = new Sprite(material);
@@ -75,7 +76,7 @@ export default function RoadDebugOverlay({ network }: RoadDebugOverlayProps) {
         sprite.scale.set(16, 6, 1);
         sprite.renderOrder = 10;
         return sprite;
-      }),
+      }) : [],
     [data],
   );
 
@@ -90,7 +91,7 @@ export default function RoadDebugOverlay({ network }: RoadDebugOverlayProps) {
     };
   }, [lineGeometries, lineMaterials, labelSprites]);
 
-  if (!visible) return null;
+  if (!visible || !data) return null;
 
   return (
     <group name="RoadDebug">

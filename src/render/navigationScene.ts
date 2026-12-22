@@ -14,7 +14,7 @@ export class NavigationScene {
   readonly visuals: NavigationVisuals;
   private readonly runtime: NavigationRuntime;
   /** Reused by the checkpoint query every recompute, so the query allocates nothing. */
-  private readonly gateScratch = { x: 0, z: 0, yaw: 0 };
+  private readonly gateScratch = { x: 0, z: 0, yaw: 0, heightMeters: 0 };
 
   constructor(world: NavigationWorld, careerTargetId: () => string | null, race: RaceController | null) {
     this.visuals = new NavigationVisuals(world.garage?.position ?? null, world.periodMeters);

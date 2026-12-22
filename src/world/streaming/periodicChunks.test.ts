@@ -40,11 +40,11 @@ function shiftKeys(keys: Set<string>, periods: number): Set<string> {
 }
 
 describe('chunk period', () => {
-  it('is seven 400 m chunks per 2800 m period, with the base domain on the chunk grid, chunks -3 to 3', () => {
+  it('is fifteen 400 m chunks per 6000 m period, with the base domain on the chunk grid, chunks -4 to 10', () => {
     const period = chunkPeriodFor(PERIOD, SIZE, ORIGIN);
-    expect(period.chunksPerPeriod).toBe(7);
-    expect(period.minChunk).toBe(-3);
-    expect(CANON_MAX).toBe(3);
+    expect(period.chunksPerPeriod).toBe(15);
+    expect(period.minChunk).toBe(-4);
+    expect(CANON_MAX).toBe(10);
     expect(index.period).not.toBeNull();
   });
 
@@ -52,7 +52,7 @@ describe('chunk period', () => {
     expect(() => chunkPeriodFor(2500, SIZE, ORIGIN)).toThrow(RangeError);
     expect(() => chunkPeriodFor(2450, SIZE, ORIGIN)).toThrow(RangeError);
     expect(() => chunkPeriodFor(PERIOD, SIZE, ORIGIN - 50)).toThrow(RangeError);
-    expect(chunkPeriodFor(PERIOD, SIZE, ORIGIN).chunksPerPeriod).toBe(7);
+    expect(chunkPeriodFor(PERIOD, SIZE, ORIGIN).chunksPerPeriod).toBe(CHUNKS);
   });
 
   it('maps every logical chunk to exactly one canonical chunk and an image', () => {
@@ -64,10 +64,10 @@ describe('chunk period', () => {
       const { mx } = chunkImage(period, { kx, kz: 0 });
       expect(logicalChunk(period, canonical, mx, 0).kx).toBe(kx);
     }
-    // Logical chunk 4 is canonical -3 one period east. Logical chunk -3 is canonical itself.
-    expect(canonicalChunk(period, { kx: 4, kz: 0 }).kx).toBe(-3);
-    expect(chunkImage(period, { kx: 4, kz: 0 }).mx).toBe(1);
-    expect(chunkImage(period, { kx: -3, kz: 0 }).mx).toBe(0);
+    // The first logical chunk past the canonical range is the canonical minimum one period east. The minimum is canonical itself.
+    expect(canonicalChunk(period, { kx: CANON_MAX + 1, kz: 0 }).kx).toBe(CANON_MIN);
+    expect(chunkImage(period, { kx: CANON_MAX + 1, kz: 0 }).mx).toBe(1);
+    expect(chunkImage(period, { kx: CANON_MIN, kz: 0 }).mx).toBe(0);
   });
 
   it('keeps every chunk with content in the canonical range', () => {
@@ -80,11 +80,13 @@ describe('chunk period', () => {
   });
 
   it('draws a logical chunk at the image offset of its canonical content', () => {
-    // Logical chunk 4 is canonical -3 one period east (x 1600..2000 is x -1200..-800 wrapped).
-    expect(contentKeyOf(index.period, 'C-4--1')).toBe('C--3--1');
-    expect(imageOffsetMeters(index.period, 'C-4--1')).toEqual({ x: PERIOD, z: 0 });
-    expect(imageOffsetMeters(index.period, 'C-3--1')).toEqual({ x: 0, z: 0 });
-    expect(contentKeyOf(index.period, 'C-4--1')).not.toBe('C-4--1');
+    // The first logical chunk past the canonical range is the canonical minimum one period east.
+    const east = chunkKey({ kx: CANON_MAX + 1, kz: -1 });
+    const canonMin = chunkKey({ kx: CANON_MIN, kz: -1 });
+    expect(contentKeyOf(index.period, east)).toBe(canonMin);
+    expect(imageOffsetMeters(index.period, east)).toEqual({ x: PERIOD, z: 0 });
+    expect(imageOffsetMeters(index.period, canonMin)).toEqual({ x: 0, z: 0 });
+    expect(contentKeyOf(index.period, east)).not.toBe(east);
     expect(contentKeyOf(null, 'C-1-2')).toBe('C-1-2');
     expect(imageOffsetMeters(null, 'C-1-2')).toEqual({ x: 0, z: 0 });
   });
@@ -122,17 +124,23 @@ describe('wanted chunks on the torus', () => {
   });
 
   it('keeps the road across the seam loaded on both sides', () => {
-    // H-9-0 is owned by logical chunk (3, -1). Just past the seam the car is in logical chunk (4, -1), so the owner must
-    // still be wanted, at its own image.
-    expect(selectChunks(index, { x: 1595, z: ROW_Z }, LOAD).has('C-3--1')).toBe(true);
-    expect(selectChunks(index, { x: 1605, z: ROW_Z }, LOAD).has('C-3--1')).toBe(true);
-    // The west street H--4-0 sits at logical x -1200..-1010, and at 1600..1790 one period east.
-    expect(selectChunks(index, { x: 1605, z: ROW_Z }, LOAD).has('C-4--1')).toBe(true);
+    // H-23-0 (node 23 to node 24, x 4200..4400) is owned by logical chunk 10. Just past the seam the car is in logical
+    // chunk 11, so the owner must still be wanted, at its own image.
+    // The seam is at x = 4400. The wanted set is a window of logical chunks, so it covers chunk 10 (the owner) and
+    // chunk 11 (its image across the seam) from either side of the seam.
+    const seam = WORLD_WRAP_CONFIG.baseOriginMeters + PERIOD;
+    const before = chunkKey({ kx: CANON_MAX, kz: -1 });
+    const after = chunkKey({ kx: CANON_MAX + 1, kz: -1 });
+    for (const x of [seam - 5, seam + 5]) {
+      const wanted = selectChunks(index, { x, z: ROW_Z }, LOAD);
+      expect(wanted.has(before), `owner west of the seam, car at x=${x}`).toBe(true);
+      expect(wanted.has(after), `image east of the seam, car at x=${x}`).toBe(true);
+    }
   });
 
   it('names the owner of an urgent footprint at the image of the car', () => {
-    const owners = footprintOwnersAt(index.footprints, index.period!, 1605, ROW_Z);
-    expect(owners).toContain('C-4--1');
+    const owners = footprintOwnersAt(index.footprints, index.period!, WORLD_WRAP_CONFIG.baseOriginMeters + PERIOD + 5, ROW_Z);
+    expect(owners).toContain(chunkKey({ kx: CANON_MAX + 1, kz: -1 }));
   });
 });
 

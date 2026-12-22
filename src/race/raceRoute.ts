@@ -241,7 +241,7 @@ export function buildRaceRoute(event: RaceEventDefinition, graph: LaneGraph): Ro
   const lapAnchors = [...event.checkpoints, event.finish];
   const gates: RaceGateDef[] = lapAnchors.map((anchor) => {
     const lane = graph.byId.get(anchor.laneId);
-    const pose = lane ? laneSample(lane, anchor.s) : { x: 0, z: 0, heading: 0 };
+    const pose = lane ? laneSample(lane, anchor.s) : { x: 0, y: 0, z: 0, heading: 0 };
     const right = rightFromYaw(pose.heading);
     const offset = lane?.offsetMeters ?? 0;
     return {
@@ -251,6 +251,8 @@ export function buildRaceRoute(event: RaceEventDefinition, graph: LaneGraph): Ro
       x: pose.x - right.x * offset,
       z: pose.z - right.z * offset,
       headingRadians: pose.heading,
+      // The lane's own height at the anchor. The offset above is horizontal only, so this is the gate's height too.
+      heightMeters: pose.y,
       routeDistanceMeters: routeDistanceOf(anchor),
       closesLap: anchor.id === event.finish.id,
     };

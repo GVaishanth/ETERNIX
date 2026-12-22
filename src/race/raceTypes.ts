@@ -84,6 +84,11 @@ export interface RaceGateDef {
   z: number;
   /** Travel heading of the lane at the gate, radians. Crossings count only in this direction. */
   headingRadians: number;
+  /**
+   * Height of the gate's own lane at the gate, metres. The gate is drawn on that road, so the road under it is read at
+   * this height. Without it, a gate over a stacked road could read the road beneath instead.
+   */
+  heightMeters: number;
   /** Distance along the route polyline at the gate, meters. */
   routeDistanceMeters: number;
   /** True for the gate that closes a lap (the finish, or the start/finish line on a circuit). */

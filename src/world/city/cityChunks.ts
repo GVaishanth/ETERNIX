@@ -31,15 +31,17 @@ export function contentChunks(scenery: CityScenery, blocks: readonly BlockInstan
     out.push(chunkOfPoint((building.footprint.x0 + building.footprint.x1) / 2, (building.footprint.z0 + building.footprint.z1) / 2, sizeMeters));
   }
   for (const part of scenery.landmarkParts) out.push(chunkOfPoint(part.x, part.z, sizeMeters));
+  for (const part of scenery.roadside) out.push(chunkOfPoint(part.x, part.z, sizeMeters));
   for (const tree of scenery.trees) out.push(chunkOfPoint(tree.x, tree.z, sizeMeters));
   for (const lamp of scenery.lamps) out.push(chunkOfPoint(lamp.x, lamp.z, sizeMeters));
   for (const sign of scenery.signs) out.push(chunkOfPoint(sign.x, sign.z, sizeMeters));
+  for (const field of scenery.fields) out.push(chunkOfPoint((field.hay.x0 + field.hay.x1) / 2, (field.hay.z0 + field.hay.z1) / 2, sizeMeters));
   for (const block of blocks) out.push(chunkOfPoint(block.centre.x, block.centre.z, sizeMeters));
   return out;
 }
 
 function emptyScenery(): CityScenery {
-  return { buildings: [], landmarkParts: [], trees: [], lamps: [], signs: [], cells: [] };
+  return { buildings: [], landmarkParts: [], roadside: [], trees: [], lamps: [], signs: [], fields: [], cells: [] };
 }
 
 /**
@@ -68,9 +70,13 @@ export function partitionScenery(scenery: CityScenery, sizeMeters: number): Map<
     if (!owner) throw new Error(`Landmark part names unknown landmark ${part.landmarkId}`);
     owner.landmarkParts.push(part);
   }
+  for (const part of scenery.roadside) at(chunkOfPoint(part.x, part.z, sizeMeters)).roadside.push(part);
   for (const tree of scenery.trees) at(chunkOfPoint(tree.x, tree.z, sizeMeters)).trees.push(tree);
   for (const lamp of scenery.lamps) at(chunkOfPoint(lamp.x, lamp.z, sizeMeters)).lamps.push(lamp);
   for (const sign of scenery.signs) at(chunkOfPoint(sign.x, sign.z, sizeMeters)).signs.push(sign);
+  for (const field of scenery.fields) {
+    at(chunkOfPoint((field.hay.x0 + field.hay.x1) / 2, (field.hay.z0 + field.hay.z1) / 2, sizeMeters)).fields.push(field);
+  }
   return out;
 }
 

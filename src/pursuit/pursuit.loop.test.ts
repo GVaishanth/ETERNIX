@@ -14,11 +14,11 @@ const network = buildLoopCityNetwork();
 const PERIOD = network.periodMeters ?? Number.NaN;
 const graph: LaneGraph = buildLaneGraph(network);
 
-/** An eastbound segment that starts just past the seam (base x near -1200, logical x near 1600). */
+/** An eastbound segment that starts just past the seam (base x near -1600, logical x near 4400). */
 function eastboundAfterSeam(): LanePath {
   const lane = graph.lanes.find((candidate) => {
     const start = candidate.points[0];
-    return candidate.kind === 'segment' && candidate.direction === 'F' && !!start && start.x < -1100 && start.x > -1210 && Math.sin(candidate.headings[0] ?? 0) > 0.99;
+    return candidate.kind === 'segment' && candidate.direction === 'F' && !!start && start.x < -1500 && start.x > -1610 && Math.sin(candidate.headings[0] ?? 0) > 0.99;
   });
   if (!lane) throw new Error('no eastbound segment just past the seam');
   return lane;
@@ -31,9 +31,9 @@ const HALF_PI = Math.PI / 2;
 
 describe('police sight across the seam', () => {
   it('sees a target that is 7 m ahead across the seam, and not without the period', () => {
-    // A unit at logical x 1596 facing east. The target is at logical x -1197: 2793 m away raw, 7 m ahead on the loop.
-    const unit = { x: 1596, z: -401.8, yaw: HALF_PI };
-    const target = { x: -1197, z: -401.8 };
+    // A unit at logical x 4396 facing east. The target is at logical x -1597 (4403): 5993 m away raw, 7 m ahead on the loop.
+    const unit = { x: 4396, z: -401.8, yaw: HALF_PI };
+    const target = { x: -1597, z: -401.8 };
     expect(canSee(unit, target, SIGHT, PERIOD)).toBe(true);
     expect(canSee(unit, target, SIGHT, null)).toBe(false);
     // The view angle is measured the same way: straight ahead across the seam.
@@ -42,9 +42,9 @@ describe('police sight across the seam', () => {
   });
 
   it('does not see a target behind the unit across the seam', () => {
-    const unit = { x: -1196, z: -401.8, yaw: HALF_PI };
-    // A target 7 m behind, across the seam (logical x 1597, the seam being at 1600).
-    expect(canSee(unit, { x: 1597, z: -401.8 }, SIGHT, PERIOD)).toBe(false);
+    const unit = { x: -1596, z: -401.8, yaw: HALF_PI };
+    // A target 7 m behind, across the seam (logical x 4393, the seam being at 4400).
+    expect(canSee(unit, { x: 4393, z: -401.8 }, SIGHT, PERIOD)).toBe(false);
   });
 });
 

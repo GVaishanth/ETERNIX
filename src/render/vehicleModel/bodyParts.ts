@@ -148,8 +148,8 @@ export function buildBodyParts(config: VehicleConfig, design: VehicleDesignProfi
   const frontT = 0.92;
   const frontMidY = (bottomAt(frontT) + topAt(frontT)) / 2;
   const frontHalf = hwAt(frontT);
-  add({ kind: 'box', name: 'IndicatorFrontLeft', role: 'indicator', center: { x: -(frontHalf - 0.08), y: bottomAt(frontT) + 0.1, z: frontSurface(-(frontHalf - 0.08), bottomAt(frontT) + 0.1) + OUT }, size: { x: 0.06, y: 0.05, z: 0.02 }, rotationY: 0 });
-  add({ kind: 'box', name: 'IndicatorFrontRight', role: 'indicator', center: { x: frontHalf - 0.08, y: bottomAt(frontT) + 0.1, z: frontSurface(frontHalf - 0.08, bottomAt(frontT) + 0.1) + OUT }, size: { x: 0.06, y: 0.05, z: 0.02 }, rotationY: 0 });
+  add({ kind: 'lens', name: 'IndicatorFrontLeft', role: 'indicator', center: { x: -(frontHalf - 0.08), y: bottomAt(frontT) + 0.1, z: frontSurface(-(frontHalf - 0.08), bottomAt(frontT) + 0.1) + OUT }, radii: { x: 0.03, y: 0.025, z: 0.01 }, rotationY: 0 });
+  add({ kind: 'lens', name: 'IndicatorFrontRight', role: 'indicator', center: { x: frontHalf - 0.08, y: bottomAt(frontT) + 0.1, z: frontSurface(frontHalf - 0.08, bottomAt(frontT) + 0.1) + OUT }, radii: { x: 0.03, y: 0.025, z: 0.01 }, rotationY: 0 });
 
   switch (design.headlights) {
     case 'round':
@@ -161,7 +161,7 @@ export function buildBodyParts(config: VehicleConfig, design: VehicleDesignProfi
         for (const dy of rows) {
           const x = sign * inset;
           const y = frontMidY + dy;
-          add({ kind: 'cylinder', name: `Headlight${sideName(sign)}${dy < 0 ? 'Low' : dy > 0 ? 'High' : ''}`, role: 'headlight', center: { x, y, z: frontSurface(x, y) + OUT }, radius, length: 0.03, axis: 'z' });
+          add({ kind: 'lens', name: `Headlight${sideName(sign)}${dy < 0 ? 'Low' : dy > 0 ? 'High' : ''}`, role: 'headlight', center: { x, y, z: frontSurface(x, y) + OUT }, radii: { x: radius, y: radius, z: 0.015 }, rotationY: 0 });
         }
       }
       break;
@@ -169,17 +169,17 @@ export function buildBodyParts(config: VehicleConfig, design: VehicleDesignProfi
     case 'strip':
       for (const sign of sides) {
         const x = sign * 0.5;
-        add({ kind: 'box', name: `Headlight${sideName(sign)}`, role: 'headlight', center: { x, y: frontMidY, z: frontSurface(x, frontMidY) + OUT }, size: { x: 0.42, y: 0.045, z: 0.02 }, rotationY: 0 });
+        add({ kind: 'lens', name: `Headlight${sideName(sign)}`, role: 'headlight', center: { x, y: frontMidY, z: frontSurface(x, frontMidY) + OUT }, radii: { x: 0.21, y: 0.0225, z: 0.01 }, rotationY: 0 });
       }
       break;
     case 'angular':
       for (const sign of sides) {
         const x = sign * 0.55;
-        add({ kind: 'box', name: `Headlight${sideName(sign)}`, role: 'headlight', center: { x, y: frontMidY, z: frontSurface(x, frontMidY) + OUT }, size: { x: 0.34, y: 0.09, z: 0.03 }, rotationY: sign * -0.3 });
+        add({ kind: 'lens', name: `Headlight${sideName(sign)}`, role: 'headlight', center: { x, y: frontMidY, z: frontSurface(x, frontMidY) + OUT }, radii: { x: 0.17, y: 0.045, z: 0.015 }, rotationY: sign * -0.3 });
       }
       break;
     case 'bar':
-      add({ kind: 'box', name: 'HeadlightBar', role: 'headlight', center: { x: 0, y: frontMidY, z: frontSurface(0, frontMidY) + OUT }, size: { x: 1.5, y: 0.05, z: 0.02 }, rotationY: 0 });
+      add({ kind: 'lens', name: 'HeadlightBar', role: 'headlight', center: { x: 0, y: frontMidY, z: frontSurface(0, frontMidY) + OUT }, radii: { x: 0.75, y: 0.025, z: 0.01 }, rotationY: 0 });
       break;
   }
 
@@ -191,9 +191,9 @@ export function buildBodyParts(config: VehicleConfig, design: VehicleDesignProfi
   const tail = (name: string, x: number, y: number, size: { x: number; y: number; z: number } | null, radius?: number): void => {
     const z = rearSurface(x, y) - OUT;
     if (size === null) {
-      add({ kind: 'cylinder', name, role: 'taillight', center: { x, y, z }, radius: radius ?? 0.05, length: 0.03, axis: 'z' });
+      add({ kind: 'lens', name, role: 'taillight', center: { x, y, z }, radii: { x: radius ?? 0.05, y: radius ?? 0.05, z: 0.015 }, rotationY: 0 });
     } else {
-      add({ kind: 'box', name, role: 'taillight', center: { x, y, z }, size, rotationY: 0 });
+      add({ kind: 'lens', name, role: 'taillight', center: { x, y, z }, radii: { x: size.x / 2, y: size.y / 2, z: size.z / 2 }, rotationY: 0 });
     }
   };
   switch (design.taillights) {
@@ -213,7 +213,7 @@ export function buildBodyParts(config: VehicleConfig, design: VehicleDesignProfi
   for (const sign of sides) {
     const x = sign * (rearHalf - 0.08);
     const y = bottomAt(rearT) + 0.1;
-    add({ kind: 'box', name: `IndicatorRear${sideName(sign)}`, role: 'indicator', center: { x, y, z: rearSurface(x, y) - OUT }, size: { x: 0.06, y: 0.05, z: 0.02 }, rotationY: 0 });
+    add({ kind: 'lens', name: `IndicatorRear${sideName(sign)}`, role: 'indicator', center: { x, y, z: rearSurface(x, y) - OUT }, radii: { x: 0.03, y: 0.025, z: 0.01 }, rotationY: 0 });
   }
 
   // ---- Front fascia ------------------------------------------------------------------------------------------
@@ -239,7 +239,7 @@ export function buildBodyParts(config: VehicleConfig, design: VehicleDesignProfi
   }
   if (design.splitter) {
     const y = bottomAt(0.97) + 0.02;
-    add({ kind: 'box', name: 'Splitter', role: 'trim', center: { x: 0, y, z: frontSurface(0, y) + 0.02 }, size: { x: 1.66, y: 0.03, z: 0.14 }, rotationY: 0 });
+    add({ kind: 'lens', name: 'Splitter', role: 'trim', center: { x: 0, y, z: frontSurface(0, y) + 0.02 }, radii: { x: 0.83, y: 0.015, z: 0.07 }, rotationY: 0 });
   }
 
   // ---- Sides -------------------------------------------------------------------------------------------------
@@ -315,7 +315,7 @@ export function buildBodyParts(config: VehicleConfig, design: VehicleDesignProfi
   if (design.diffuser) {
     const rz = frame.rearZ;
     const y = bottomAt(0.04) + 0.02;
-    add({ kind: 'box', name: 'Diffuser', role: 'trim', center: { x: 0, y, z: rz + 0.1 }, size: { x: 1.5, y: 0.1, z: 0.2 }, rotationY: 0 });
+    add({ kind: 'lens', name: 'Diffuser', role: 'trim', center: { x: 0, y, z: rz + 0.1 }, radii: { x: 0.75, y: 0.05, z: 0.1 }, rotationY: 0 });
     for (const x of [-0.5, 0, 0.5]) add({ kind: 'box', name: `DiffuserFin${x}`, role: 'trim', center: { x, y, z: rz + 0.1 }, size: { x: 0.012, y: 0.09, z: 0.18 }, rotationY: 0 });
   }
   if (design.exhaust !== 'none') {
@@ -372,7 +372,7 @@ export function buildBodyParts(config: VehicleConfig, design: VehicleDesignProfi
   }
   if (design.skidPlate) {
     const y = bottomAt(0.9) - 0.03;
-    add({ kind: 'box', name: 'SkidPlate', role: 'trim', center: { x: 0, y, z: frontSurface(0, y) - 0.25 }, size: { x: 0.9, y: 0.05, z: 0.9 }, rotationY: 0 });
+    add({ kind: 'lens', name: 'SkidPlate', role: 'trim', center: { x: 0, y, z: frontSurface(0, y) - 0.25 }, radii: { x: 0.45, y: 0.025, z: 0.45 }, rotationY: 0 });
   }
 
   // ---- Open-wheel parts: exposed wheels on visible suspension, with sidepods and a front wing ------------------

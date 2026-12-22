@@ -45,9 +45,6 @@ held = set()
 notices_seen = []
 
 
-# Provisional reward multiplier by final place, 1st to 6th (RACE_CONFIG.placeRewardMultiplier). Places 5 and 6 pay nothing.
-REWARD_TABLE = [1, 0.6, 0.35, 0.2, 0, 0]
-
 def check(name, passed, detail=""):
     results.append({"name": name, "passed": bool(passed), "detail": detail})
     print(("PASS " if passed else "FAIL ") + name + (f"  [{detail}]" if detail else ""), flush=True)
@@ -295,7 +292,7 @@ def step_C(page):
     check("C preview: approach card opens inside the approach radius (18 m) while driving", ok and d is not None and d <= 18.5,
           f"phase {snap and snap['phase']}, marker distance {d and round(d, 2)} m")
     if ok:
-        check("C preview: card names the event and reports the reward and the rivals", snap["approach"]["name"] == "Eastside Sprint" and snap["approach"]["rewardCredits"] == 300 and snap["approach"]["opponentCount"] == 5,
+        check("C preview: card names the event and reports the reward and the rivals", snap["approach"]["name"] == "Eastside Sprint" and snap["approach"]["rewardCredits"] == 300 and snap["approach"]["opponentCount"] == 2,
               json.dumps(snap["approach"]))
     time.sleep(0.2)
     page.screenshot(path=os.path.join(OUT, "C02_preview_card.png"))
@@ -306,9 +303,7 @@ def step_C(page):
     ok = snap is not None and snap["phase"] == "COUNTDOWN"
     check("C start: E from the card starts the countdown", ok, f"phase {snap and snap['phase']}")
     p0 = pose(page)
-    # The player starts on the last row (playerGrid), behind the front rival's row (grid is the anchor, row 0). The grid
-    # exists once the attempt is built, so the route is read again here.
-    grid = route(page)["playerGrid"]
+    grid = r["grid"]
     gd = math.hypot(p0["x"] - grid["x"], p0["z"] - grid["z"])
     check("C start: the car is placed on the grid slot with zero speed", gd < 0.5 and abs(p0["speed"]) < 0.01,
           f"distance to grid {gd:.3f} m, speed {p0['speed']:.4f} m/s")
@@ -427,7 +422,7 @@ def step_D(page):
     moved = math.hypot(go_pose["x"] - start_pose["x"], go_pose["z"] - start_pose["z"]) if start_pose else None
     check("D hold: no transform jump between the countdown and GO (the car only waits on the grid)", moved is not None and moved < 0.05,
           f"moved {moved and round(moved, 4)} m")
-    check("D grid: the car starts on the player's grid slot (the last row)", start_pose is not None and math.hypot(start_pose["x"] - route(page)["playerGrid"]["x"], start_pose["z"] - route(page)["playerGrid"]["z"]) < 0.5,
+    check("D grid: the car starts on the grid anchor", start_pose is not None and math.hypot(start_pose["x"] - r["grid"]["x"], start_pose["z"] - r["grid"]["z"]) < 0.5,
           f"at {start_pose and round(start_pose['x'], 2)}, {start_pose and round(start_pose['z'], 2)}")
     page.keyboard.press("KeyQ")
     wait_phase(page, {"FAILED"}, timeout=3.0)
@@ -457,13 +452,13 @@ def step_E(page):
     check("E order: gates pass in order, each once", order == expected, f"notices {order}")
     if finished:
         res = final["result"]
-        check("E result: finished with a valid place among six racers, time recorded", res["outcome"] == "finished" and res["place"] is not None and res["totalRacers"] == 6 and res["finishSeconds"] is not None,
+        check("E result: finished with a valid place among three racers, time recorded", res["outcome"] == "finished" and res["place"] is not None and res["totalRacers"] == 3 and res["finishSeconds"] is not None,
               f"place {res['place']} of {res['totalRacers']}, time {res['finishSeconds']}")
-        expected = round(300 * REWARD_TABLE[res["place"] - 1]) if res["place"] is not None else None
+        expected = round(300 * [1, 0.6, 0.35][res["place"] - 1]) if res["place"] <= 3 else None
         check("E reward: provisional credits granted once, by place multiplier", res["rewardCredits"] == expected and final["sessionCredits"] == expected,
               f"place {res['place']} expected {expected}, reward {res['rewardCredits']}, session {final['sessionCredits']}")
         standings = res["standings"]
-        check("E standings: the player's row and five rivals, with DNF for rivals who did not finish", len(standings) == 6 and any(row["isPlayer"] for row in standings),
+        check("E standings: the player's row and two rivals, with DNF for rivals who did not finish", len(standings) == 3 and any(row["isPlayer"] for row in standings),
               json.dumps(standings))
     page.screenshot(path=os.path.join(OUT, "E01_result.png"))
     if finished:
@@ -471,7 +466,7 @@ def step_E(page):
         snap = wait_phase(page, {"COUNTDOWN"}, timeout=4.0)
         check("E retry: E on the results starts a new attempt on the grid", snap is not None and snap["result"] is None, f"phase {snap and snap['phase']}")
         p = pose(page)
-        check("E retry: the car is back on the grid", math.hypot(p["x"] - route(page)["playerGrid"]["x"], p["z"] - route(page)["playerGrid"]["z"]) < 0.5, f"at {p['x']:.2f}, {p['z']:.2f}")
+        check("E retry: the car is back on the grid", math.hypot(p["x"] - r["grid"]["x"], p["z"] - r["grid"]["z"]) < 0.5, f"at {p['x']:.2f}, {p['z']:.2f}")
         check("E retry: no duplicate reward (session total unchanged)", snap is not None and snap["sessionCredits"] == final["sessionCredits"], f"session {snap and snap['sessionCredits']}")
         page.keyboard.press("KeyQ")
         wait_phase(page, {"FREE_ROAM"}, timeout=3.0)
@@ -519,7 +514,7 @@ def step_S(page):
           f"relocations {relocations}, relocationsHeld {trace and trace.get('relocationsHeld')}")
     if finished and final["result"] is not None:
         res = final["result"]
-        expected = round(300 * REWARD_TABLE[res["place"] - 1]) if res["place"] is not None else None
+        expected = round(300 * [1, 0.6, 0.35, 0.2][res["place"] - 1]) if res["place"] is not None and res["place"] <= 4 else None
         check("S reward: provisional credits granted once, by place multiplier",
               res["rewardCredits"] == expected and final["sessionCredits"] - credits_before == expected,
               f"place {res['place']}, reward {res['rewardCredits']}, session change {final['sessionCredits'] - credits_before}")
@@ -637,7 +632,7 @@ def step_J(page):
     check("J gates: each lap passes A, B, then the start/finish line in order, and the race ends after lap 2", seq == expected_seq and finished, f"sequence {seq}")
     if finished:
         res = final["result"]
-        expected_reward = round(400 * REWARD_TABLE[res["place"] - 1]) if res["place"] is not None else None
+        expected_reward = round(400 * [1, 0.6, 0.35][res["place"] - 1]) if res["place"] is not None and res["place"] <= 3 else None
         check("J reward: provisional credits by place multiplier, granted once",
               res["rewardCredits"] == expected_reward and final["sessionCredits"] - credits_before == expected_reward,
               f"place {res['place']}, reward {res['rewardCredits']}, session {final['sessionCredits']} (before J {credits_before})")

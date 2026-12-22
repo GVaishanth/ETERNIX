@@ -1,4 +1,4 @@
-import { NETWORK_BOUNDARY_HALF_WIDTH_METERS } from './roadConfig';
+import { HIGHWAY_BOUNDARY_HALF_WIDTH_METERS } from './roadConfig';
 
 /*
  * Race tuning (Part 6). Seconds and metres. Every race number lives here, and nothing else in the race code uses a literal.
@@ -18,7 +18,8 @@ export const RACE_CONFIG = {
    * shoulders), so every position a car can reach crosses the gate. A narrower gate let a car pressed to the outer edge
    * pass a line without registering it, silently (J3).
    */
-  gateHalfWidthMeters: NETWORK_BOUNDARY_HALF_WIDTH_METERS,
+  // The highway is the wider road, so the gate spans its boundary (a city street's gate is wider than its road, which is harmless).
+  gateHalfWidthMeters: HIGHWAY_BOUNDARY_HALF_WIDTH_METERS,
   /** Distance along the route between grid rows. Row 0 sits on the start anchor, each later row is this far back. */
   gridRowSpacingMeters: 12,
   /** How long a notification stays on the HUD. */

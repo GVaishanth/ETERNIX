@@ -7,6 +7,7 @@ import { constrainVehicleToRoad, footprintFromConfig, signedDistance, type Const
 import { createVehicleState, interpolateVehicleState, stepVehicle } from '../simulation/vehicle';
 import { configOnSegment } from '../simulation/surfaceModel';
 import type { Vec3 } from '../core/types';
+import { flightEntersSolid, type SolidTest } from '../simulation/launchGate';
 import { planFixedSteps } from './fixedStep';
 import type { TrafficRuntime } from '../traffic/trafficRuntime';
 import type { OpponentSystem } from '../ai/aiOpponents';
@@ -14,8 +15,12 @@ import { PLAYER_OBSTACLE_KEY, type AiObstacle } from '../ai/aiController';
 import { groundBoxFromPose, groundBoxOverlap } from '../simulation/obb';
 import { TRAFFIC_CONFIG } from '../config/trafficConfig';
 import type { PlayerPose } from '../traffic/trafficTypes';
+import { atSameLevel } from '../traffic/trafficCollision';
 import { applyVehicleContact, vehicleVelocity as vehicleVelocityOf } from '../simulation/vehicleContact';
 import type { LanePath } from '../traffic/laneGraph';
+import type { TollGateState, TollGates } from '../simulation/tollGates';
+import type { RailCrossing } from '../simulation/railCrossing';
+import type { SignalRuntime } from '../traffic/trafficSignals';
 import {
   createRecoveryMonitor,
   footprintCornersOf,
@@ -26,6 +31,20 @@ import {
   type RecoveryReason,
 } from '../world/worldRecovery';
 import { slopeAccelerationUnder, standOnRoad, type RoadElevation } from '../world/roadElevation';
+import type { HillsideGround } from '../world/hillsideGround';
+import {
+  ballisticSecondsToGround,
+  jumpTimeScale,
+  FLIGHT_CLIFF_METERS,
+  groundUnder,
+  landedVehicle,
+  stepPlayerFlight,
+  takeOff,
+  type PlayerFlight,
+} from '../simulation/playerFlight';
+
+/** Below this height (metres) a flight with no ground under it is lost: the car is recovered to the road. */
+const FLIGHT_FALL_LIMIT_METERS = -50;
 
 export interface GameSimulationOptions {
   /** Spawn pose. Defaults to the legacy spawn (right lane, facing +Z). */
@@ -40,10 +59,31 @@ export interface GameSimulationOptions {
   recoveryLanes?: readonly LanePath[] | null;
   /** Road height and grade lookup for the world's lanes. Null on a flat world, where the car keeps its height. */
   elevation?: RoadElevation | null;
+  /** Terrain height, the ground under a flight (city worlds). Null where there is none: a flight then lands on the road only. */
+  terrain?: HillsideGround | null;
   /** Police pursuit host, or null when the world has no pursuit. */
   pursuit?: PursuitStepHost | null;
   /** Explicit development reset pose, used only by devReset(). Null when the world defines none. */
   devReset?: { position: Vec3; yawRadians: number } | null;
+  /** Toll gates on the mountain road (looping world only). Null when the world has none. */
+  tollGates?: TollGates | null;
+  /** The level crossing on the highway: its barrier blocks the car, and the train hits it on the track. Null: none. */
+  railCrossing?: RailCrossing | null;
+  /** Traffic signals at the main junctions (city worlds with traffic). Null when the world has none. */
+  trafficSignals?: SignalRuntime | null;
+  /** Ids of the underground road segments (the tunnel and its pads). The car is indoors while on one. Null: none. */
+  undergroundSegmentIds?: ReadonlySet<string> | null;
+  /** The launch gate for a city with a ramp into a tunnel. Null: no ramp to gate. */
+  launchGate?: LaunchGate | null;
+}
+
+/** A ramp's gate: the solid a flight must clear, the ground it lands on, and where a too-slow car is put back. */
+export interface LaunchGate {
+  solid: SolidTest;
+  /** The height the ballistic path is said to land at (metres). */
+  groundMeters: number;
+  /** The ramp's start for the lip nearest (x, z), facing up it, or null when there is no ramp there. */
+  restFor: (x: number, z: number) => { position: Vec3; yawRadians: number } | null;
 }
 
 /**
@@ -55,6 +95,9 @@ export interface GameSimulationOptions {
  * The police pursuit's hook (Part 7). The pursuit owns the police system and its timers. The simulation steps the police
  * through the same integrate, contact, and end-of-step calls as the opponents, and calls afterStep once per fixed step.
  */
+/** Seconds a captured AI car is held at a stop, after the police pull it over. */
+const PULL_OVER_SECONDS = 8;
+
 export interface PursuitStepHost {
   /** The police system. The simulation steps it, resolves its contacts, and never steps it while suspended. */
   readonly police: OpponentSystem;
@@ -64,6 +107,14 @@ export interface PursuitStepHost {
   afterStep(state: VehicleState, dtSeconds: number): void;
   /** Called when the player is reset (R, or the DEV reset). The pursuit ends and the units return to their start. */
   onPlayerReset(): void;
+  /** Reports an offence seen by a fixed witness (a parked police car). Optional: hosts without one ignore it. */
+  reportSeenOffence?(kind: 'red-light', junctionId?: string): unknown;
+  /** Pursuit snapshot (state, last end reason). Read only while an AI chase is on. */
+  snapshot?(): { state: string; lastEndReason: string | null };
+  /** Sets the pose the pursuit chases instead of the player (an AI offender), or null to chase the player again. */
+  setOffender?(pose: { x: number; z: number; yaw: number; speed: number } | null): void;
+  /** Whether a parked police car can see the player now. Keeps a detection going, as a patrol's sight does. */
+  setParkedSight?(inView: boolean): void;
   /** A pursuing unit touched the player in this step. Starts the ram lockout while a pursuit is active. */
   onRam(): void;
   /** The player's input for this step. A ram lockout replaces it with a full brake. Returns the frame input otherwise. */
@@ -94,6 +145,15 @@ export class GameSimulation {
   private accumulatorSeconds = 0;
   private alpha = 0;
   private stepTotal = 0;
+  private readonly tollGates: TollGates | null;
+  private readonly railCrossing: RailCrossing | null;
+  private readonly trafficSignals: SignalRuntime | null;
+  /** The AI car the pursuit is chasing (its key), or null. Its traffic id is set when it is a traffic car. */
+  private offenderKey: string | null = null;
+  private offenderTrafficId: number | null = null;
+  /** Keys of the AI cars seen last step, so a car that left the world is forgotten. */
+  private trackedKeys = new Set<string>();
+  private readonly undergroundIds: ReadonlySet<string> | null;
   private droppedTotalSeconds = 0;
   private readonly spawnPosition: Vec3;
   private readonly spawnYaw: number;
@@ -109,9 +169,19 @@ export class GameSimulation {
   private readonly recoveryLanes: readonly LanePath[] | null;
   private readonly devResetPose: { position: Vec3; yawRadians: number } | null;
   private readonly elevation: RoadElevation | null;
+  private readonly terrain: HillsideGround | null;
+  /** The car's flight, while it is off the road (after a cliff). Null on the road. */
+  private flight: PlayerFlight | null = null;
+  /** Seconds since the takeoff, while in the air. Drives the jump camera. */
+  private flightSeconds = 0;
+  /** The jump's length on the drawn timeline, seconds: the arc's duration, or the ballistic time to the ground. */
+  private jumpTotalSeconds = 0;
   private readonly recoveryMonitor: RecoveryMonitor = createRecoveryMonitor();
   private recoveryTotal = 0;
   private lastRecovery: RecoveryReason | null = null;
+  private readonly launchGate: LaunchGate | null;
+  /** Launches refused because the car was too slow to clear the tunnel (the car was put back on the ramp). */
+  private launchRefusalTotal = 0;
   private bustTotal = 0;
 
   constructor(config: VehicleConfig, options: GameSimulationOptions = {}) {
@@ -121,10 +191,18 @@ export class GameSimulation {
     this.boundary = options.boundary ?? null;
     this.trafficRuntime = options.traffic ?? null;
     this.opponentSystem = options.opponents ?? null;
+    // The world's opponents obey the red lights. Race rivals (attachOpponents) and police do not.
+    this.opponentSystem?.setSignalStops((laneId) => this.trafficRuntime?.system.stopLineBox(laneId) ?? null);
     this.recoveryLanes = options.recoveryLanes ?? null;
     this.devResetPose = options.devReset ?? null;
     this.elevation = options.elevation ?? null;
+    this.terrain = options.terrain ?? null;
     this.pursuit = options.pursuit ?? null;
+    this.tollGates = options.tollGates ?? null;
+    this.railCrossing = options.railCrossing ?? null;
+    this.trafficSignals = options.trafficSignals ?? null;
+    this.undergroundIds = options.undergroundSegmentIds ?? null;
+    this.launchGate = options.launchGate ?? null;
     this.footprint = footprintFromConfig(config);
     const spawn = createVehicleState(this.spawnPosition, this.spawnYaw);
     this.previous = spawn;
@@ -171,6 +249,11 @@ export class GameSimulation {
 
     for (let i = 0; i < plan.steps; i += 1) {
       this.previous = this.current;
+      if (this.flight) {
+        // In the air: no steering, throttle, or road constraint. Gravity and drag only, until the car lands.
+        this.stepFlightOnce(FIXED_STEP_SECONDS);
+        continue;
+      }
       const raceInput = this.raceHost ? this.raceHost.inputFor(input) : input;
       const stepInput = this.pursuit ? this.pursuit.driveInput(raceInput) : raceInput;
       // The slope under the car at the start of the step. A climb slows it, a descent speeds it up.
@@ -183,6 +266,29 @@ export class GameSimulation {
         continue;
       }
       next = this.constrainToRoad(next);
+      // Toll gates (looping world). The first deck gate the car drives across breaks every gate on the deck once, and the car keeps 90 percent of
+      // its speed on that step. Steering and the vehicle model are unchanged.
+      if (this.tollGates) {
+        const factor = this.tollGates.step(
+          this.current.position.x,
+          this.current.position.z,
+          next.position.x,
+          next.position.z,
+          (this.stepTotal + i + 1) * FIXED_STEP_SECONDS,
+        );
+        if (factor !== 1) next = { ...next, speed: next.speed * factor, lateralSpeed: next.lateralSpeed * factor };
+      }
+      if (this.railCrossing) {
+        // The level crossing. A lowered barrier stops the car before its arm, and the train stops it on the track. In
+        // both cases the car stays where it was for this step, with no speed.
+        const now = (this.stepTotal + i + 1) * FIXED_STEP_SECONDS;
+        const rail = this.railCrossing.step(this.current.position.x, next.position.x, next.position.z, now);
+        if (rail.blocked || rail.hit) next = { ...this.current, speed: 0, lateralSpeed: 0 };
+      }
+      if (this.trafficSignals) {
+        // A red-light entry is an offence, by the player or an AI car. A parked police car that sees it reports it to the pursuit.
+        this.stepSignals(next, (this.stepTotal + i + 1) * FIXED_STEP_SECONDS);
+      }
       const traffic = this.trafficRuntime;
       const opponents = this.opponentSystem;
       // Police are stepped only while the pursuit is not suspended (a race freezes them).
@@ -222,6 +328,29 @@ export class GameSimulation {
       if (traffic) traffic.system.endContactStep();
       if (opponents) opponents.endContactStep();
       if (police) police.endContactStep();
+      // A cliff: the road under the car drops away in this step. The car takes off instead of following the road down.
+      const grade = this.cliffGrade(next);
+      if (grade !== null) {
+        const launchFrom = { ...next, position: { ...next.position, y: this.current.position.y } };
+        const flight = takeOff(launchFrom, grade, this.config.airDragPerMeter);
+        // Too slow to clear the tunnel: the predicted path enters the arch. The car goes back to the ramp, stationary.
+        const gate = this.launchGate;
+        if (gate && flightEntersSolid(flight.state, this.config.airDragPerMeter, gate.solid, gate.groundMeters)) {
+          const rest = gate.restFor(launchFrom.position.x, launchFrom.position.z);
+          if (rest) {
+            this.launchRefusalTotal += 1;
+            this.relocate(rest.position, rest.yawRadians);
+            continue;
+          }
+        }
+        this.flight = flight;
+        this.flightSeconds = 0;
+        this.jumpTotalSeconds = ballisticSecondsToGround(this.flight.state.y, this.flight.state.vy);
+        this.current = launchFrom;
+        this.previousBody = this.currentBody;
+        this.currentBody = stepBody(this.currentBody, this.current, this.config, FIXED_STEP_SECONDS);
+        continue;
+      }
       // The car's height follows the road it is on, after every move in this step.
       this.current = standOnRoad(next, this.elevation);
       this.checkRecovery(FIXED_STEP_SECONDS);
@@ -247,6 +376,7 @@ export class GameSimulation {
         key: PLAYER_OBSTACLE_KEY,
         box: groundBoxFromPose(player.position.x, player.position.z, player.yaw, this.footprint.rearMeters, this.footprint.frontMeters, this.footprint.halfWidthMeters),
         speedMps: player.speed,
+        y: player.position.y,
       },
     ];
     if (withTraffic && this.trafficRuntime) obstacles.push(...this.trafficRuntime.system.activeObstacles());
@@ -265,10 +395,12 @@ export class GameSimulation {
     for (const opponent of opponents.opponents) {
       if (opponent.retired) continue;
       if (withTraffic && this.trafficRuntime) {
-        const hit = this.trafficRuntime.system.resolveDrivenContact(opponents.boxOf(opponent), `opp:${opponent.id}`, kinds.traffic);
+        const hit = this.trafficRuntime.system.resolveDrivenContact(opponents.boxOf(opponent), `opp:${opponent.id}`, kinds.traffic, opponent.state.position.y);
         if (hit) opponents.applyContact(opponent, hit.push, hit.normal, hit.otherVelocity);
       }
       const playerBox = groundBoxFromPose(playerState.position.x, playerState.position.z, playerState.yaw, this.footprint.rearMeters, this.footprint.frontMeters, this.footprint.halfWidthMeters);
+      // A car on another level (the mountain road above the tunnel) does not touch this one, however the footprints fall.
+      if (!atSameLevel(playerState.position.y, opponent.state.position.y)) continue;
       const overlap = groundBoxOverlap(playerBox, opponents.boxOf(opponent));
       if (!overlap.overlapping) continue;
       touched = true;
@@ -287,6 +419,44 @@ export class GameSimulation {
   }
 
   /** Road constraint for the player. Updates the contact flags, and records a guardrail contact once per event. */
+  /**
+   * The grade the car was on, when the road under its next position is a cliff below it (a drop above FLIGHT_CLIFF_METERS
+   * in one step). Null when there is no cliff.
+   */
+  private cliffGrade(next: VehicleState): number | null {
+    if (!this.elevation) return null;
+    const drop = this.elevation.surfaceAt(next.position.x, next.position.z, next.yaw, this.current.position.y);
+    if (!drop || this.current.position.y - drop.heightMeters <= FLIGHT_CLIFF_METERS) return null;
+    const here = this.elevation.surfaceAt(this.current.position.x, this.current.position.z, this.current.yaw, this.current.position.y);
+    return here?.grade ?? 0;
+  }
+
+  /** One fixed step of the flight: the ballistic move, then landing on the ground under the car, or recovery if it falls out of the world. */
+  private stepFlightOnce(dtSeconds: number): void {
+    const flight = this.flight;
+    if (!flight) return;
+    this.flightSeconds += dtSeconds;
+    const next = stepPlayerFlight(flight, dtSeconds);
+    const { x, y, z } = next.state;
+    const roadMeters = this.elevation?.surfaceAt(x, z, this.current.yaw, y)?.heightMeters ?? null;
+    const terrainMeters = this.terrain ? this.terrain.heightAt(x, z) : null;
+    const ground = groundUnder(roadMeters, terrainMeters);
+    const landed = ground !== null && next.state.vy < 0 && y <= ground;
+    if (landed) {
+      this.flight = null;
+      this.current = landedVehicle(this.current, next.state, ground);
+    } else if (y < FLIGHT_FALL_LIMIT_METERS) {
+      // Fell out of the world with no ground under it. Return the car to the road, as for any lost car.
+      this.flight = null;
+      this.recoverTo('outside-bounds', { x, y, z });
+    } else {
+      this.flight = next;
+      this.current = landedVehicle(this.current, next.state, y);
+    }
+    this.previousBody = this.currentBody;
+    this.currentBody = stepBody(this.currentBody, this.current, this.config, dtSeconds);
+  }
+
   private constrainToRoad(state: VehicleState): VehicleState {
     if (!this.boundary) return state;
     const constrained = constrainVehicleToRoad(state, this.boundary, this.footprint);
@@ -300,7 +470,7 @@ export class GameSimulation {
   }
 
   private playerPose(state: VehicleState): PlayerPose {
-    return { x: state.position.x, z: state.position.z, yaw: state.yaw, speed: state.speed };
+    return { x: state.position.x, z: state.position.z, yaw: state.yaw, speed: state.speed, y: state.position.y };
   }
 
   /** Attaches (or detaches, with null) the race host. Only one race can be attached at a time. */
@@ -317,8 +487,13 @@ export class GameSimulation {
    * Deliberate placement: puts the car at a pose with zero speed, as a reset does. Used when a race starts, to put the
    * player on its grid slot. It is a jump by design, and it is not ordinary driving.
    */
-  placeVehicle(position: Vec3, yawRadians: number): void {
+  placeVehicle(position: Vec3, yawRadians: number, speedMps = 0): void {
     this.relocate(position, yawRadians);
+    // DEV checks only: a speed at placement (the flight checks need a car already at top speed).
+    if (speedMps !== 0) {
+      this.current = { ...this.current, speed: speedMps };
+      this.previous = this.current;
+    }
   }
 
   /** Clears all traffic and restores the scenario's spawn requests. The player is not affected. Called by R and by the DEV traffic reset. */
@@ -363,6 +538,11 @@ export class GameSimulation {
     this.bustTotal += 1;
   }
 
+  /** Launches refused so far because the car was too slow to clear the tunnel. */
+  get launchRefusals(): number {
+    return this.launchRefusalTotal;
+  }
+
   /** Reason for the last recovery, or null if none has happened. */
   get lastRecoveryReason(): RecoveryReason | null {
     return this.lastRecovery;
@@ -389,14 +569,15 @@ export class GameSimulation {
     if (!boundary) return;
     const x = this.current.position.x;
     const z = this.current.position.z;
+    const level = this.current.position.y;
     const footprintOnSurface = footprintCornersOf(x, z, this.current.yaw, this.footprint).every(
-      (corner) => signedDistance(boundary, corner.x, corner.z).distance <= 0,
+      (corner) => signedDistance(boundary, corner.x, corner.z, level).distance <= 0,
     );
     const reason = stepRecoveryMonitor(this.recoveryMonitor, {
       x,
       z,
       speedMps: Math.abs(this.current.speed),
-      onSurface: signedDistance(boundary, x, z).distance <= 0,
+      onSurface: signedDistance(boundary, x, z, level).distance <= 0,
       footprintOnSurface,
       insideBounds: this.insideWorld(x, z),
       dtSeconds,
@@ -419,7 +600,8 @@ export class GameSimulation {
 
   /** Relocates the car to the nearest driving lane from a point, or to the spawn when there are no lanes. Counts it. */
   private recoverTo(reason: RecoveryReason, from: Vec3): void {
-    const target = (this.recoveryLanes ? nearestRecoveryPose(this.recoveryLanes, from.x, from.z) : null) ?? {
+    // The car's height picks the road it returns to: the road above a tunnel, not the tunnel road under it.
+    const target = (this.recoveryLanes ? nearestRecoveryPose(this.recoveryLanes, from.x, from.z, from.y) : null) ?? {
       position: this.spawnPosition,
       yawRadians: this.spawnYaw,
     };
@@ -431,6 +613,8 @@ export class GameSimulation {
 
   /** Puts the car at a pose with zero speed and passes it through the road constraint. Clears interpolation history. */
   private relocate(position: Vec3, yawRadians: number): void {
+    this.flight = null;
+    this.flightSeconds = 0;
     const state = createVehicleState(position, yawRadians);
     const constrained = standOnRoad(this.constrainToRoad(state), this.elevation);
     this.previous = constrained;
@@ -443,6 +627,8 @@ export class GameSimulation {
 
   /** Returns the vehicle to the spawn pose with zero speed, steer, and yaw rate. Clears interpolation history. */
   reset(): void {
+    this.flight = null;
+    this.flightSeconds = 0;
     this.pursuit?.onPlayerReset();
     const spawn = createVehicleState(this.spawnPosition, this.spawnYaw);
     this.previous = spawn;
@@ -470,6 +656,11 @@ export class GameSimulation {
     return this.roadSegment;
   }
 
+  /** True while the car is on an underground road (the tunnel). Weather effects are not drawn indoors. */
+  get inUnderground(): boolean {
+    return this.roadSegment !== null && this.undergroundIds !== null && this.undergroundIds.has(this.roadSegment);
+  }
+
   /** Fixed steps in which the boundary corrected the car. Diagnostics only. */
   get roadContactSteps(): number {
     return this.contactStepTotal;
@@ -481,6 +672,33 @@ export class GameSimulation {
   }
 
   /** Interpolated state between the last two steps. Use for rendering only. */
+  /** True while the car is in the air after a launch. */
+  isAirborne(): boolean {
+    return this.flight !== null;
+  }
+
+  /** True from takeoff until the drawn jump has finished: the physics flight, and the drawn arc after it. */
+  isJumping(): boolean {
+    return this.flight !== null;
+  }
+
+  /** Fraction of the jump elapsed, 0 at takeoff and 1 at the landing. 0 when there is no jump. */
+  jumpProgress(): number {
+    if (!this.isJumping()) return 0;
+    const elapsed = this.flightSeconds;
+    return this.jumpTotalSeconds > 0 ? Math.min(1, elapsed / this.jumpTotalSeconds) : 1;
+  }
+
+  /** The time scale for the world this frame: 0.5x at takeoff, 0.75x mid-jump, 1x at landing. 1 when not jumping. */
+  jumpTimeScale(): number {
+    return this.isJumping() ? jumpTimeScale(this.jumpProgress()) : 1;
+  }
+
+  /** Seconds since the takeoff while airborne, else 0. */
+  airborneSeconds(): number {
+    return this.flight ? this.flightSeconds : 0;
+  }
+
   getRenderState(): VehicleState {
     return interpolateVehicleState(this.previous, this.current, this.alpha);
   }
@@ -495,11 +713,14 @@ export class GameSimulation {
     if (!this.elevation) return 0;
     const pose = this.getRenderState();
     const wheelbase = this.config.wheelbaseMeters;
-    const rear = this.elevation.surfaceAt(pose.position.x, pose.position.z, pose.yaw);
+    // Both axles are read at the car's own height. Without it, a car under the mountain road reads the deck at one axle and
+    // the tunnel floor at the other, the rise exceeds the wheelbase, and the car pitches to 90 degrees.
+    const rear = this.elevation.surfaceAt(pose.position.x, pose.position.z, pose.yaw, pose.position.y);
     const front = this.elevation.surfaceAt(
       pose.position.x + Math.sin(pose.yaw) * wheelbase,
       pose.position.z + Math.cos(pose.yaw) * wheelbase,
       pose.yaw,
+      pose.position.y,
     );
     if (!rear || !front) return 0;
     const rise = Math.min(wheelbase, Math.max(-wheelbase, front.heightMeters - rear.heightMeters));
@@ -528,6 +749,114 @@ export class GameSimulation {
 
   get stepCount(): number {
     return this.stepTotal;
+  }
+
+  /** Simulated time so far, seconds. Advances with the fixed steps, so it is the clock toll gates use. */
+  get simulatedSeconds(): number {
+    return this.stepTotal * FIXED_STEP_SECONDS;
+  }
+
+  /** The level crossing's state at the current simulated time, or null when the world has no crossing. */
+  /** The light an axis shows at a junction now (DEV checks). Null when the junction has no signal. */
+  signalLight(junctionId: string, axis: 'NS' | 'EW'): 'green' | 'yellow' | 'red' | null {
+    return this.trafficSignals ? this.trafficSignals.lightOf(junctionId, axis, this.simulatedSeconds) : null;
+  }
+
+  /**
+   * The signals, for the player and the AI cars. A red-light entry is an offence, and a parked police car that sees it
+   * starts a chase. An AI offender is chased as the player is: the pursuit follows its pose until the session ends. A
+   * traffic car captured by the police is held at a stop for PULL_OVER_SECONDS.
+   */
+  private stepSignals(next: VehicleState, now: number): void {
+    const signals = this.trafficSignals;
+    const pursuit = this.pursuit;
+    if (!signals) return;
+    if (this.offenderKey !== null && pursuit?.snapshot && pursuit.snapshot().state === 'INACTIVE') {
+      // The chase is over. A capture pulls the car over.
+      if (pursuit?.snapshot?.().lastEndReason === 'busted' && this.offenderTrafficId !== null) {
+        this.trafficRuntime?.system.holdVehicle(this.offenderTrafficId, PULL_OVER_SECONDS);
+      }
+      this.offenderKey = null;
+      this.offenderTrafficId = null;
+    }
+    const signal = signals.step(this.current.position.x, this.current.position.z, next.position.x, next.position.z, now);
+    // The player's own red-light entry is reported as before (a race refuses it inside the pursuit).
+    if (signal.witnessed) pursuit?.reportSeenOffence?.('red-light', signal.violations[0]?.junctionId);
+    // An AI offence starts a chase only while no pursuit is running: it never adds heat to the player's chase.
+    const idle = !pursuit?.snapshot || pursuit.snapshot().state === 'INACTIVE';
+    let offenderInView = false;
+    const seen = new Set<string>();
+    for (const car of this.aiCars()) {
+      seen.add(car.key);
+      const r = signals.stepTracked(car.key, car.x, car.z, now);
+      if (car.key === this.offenderKey) {
+        offenderInView = r.inView;
+        pursuit?.setOffender?.(car);
+      } else if (r.witnessed && this.offenderKey === null && idle && pursuit?.reportSeenOffence) {
+        if (pursuit.reportSeenOffence('red-light', r.violations[0]?.junctionId) === 'started') {
+          this.offenderKey = car.key;
+          this.offenderTrafficId = car.trafficId;
+          pursuit.setOffender?.(car);
+          offenderInView = r.inView;
+        }
+      }
+    }
+    for (const key of this.trackedKeys) if (!seen.has(key)) signals.forget(key);
+    this.trackedKeys = seen;
+    if (this.offenderKey !== null && !seen.has(this.offenderKey)) {
+      // The offender left the world: the chase ends with it.
+      this.offenderKey = null;
+      this.offenderTrafficId = null;
+      pursuit?.setOffender?.(null);
+      pursuit?.setParkedSight?.(false);
+      return;
+    }
+    pursuit?.setParkedSight?.(this.offenderKey !== null ? offenderInView : signal.inView);
+    if (this.offenderKey === null) pursuit?.setOffender?.(null);
+  }
+
+  /** DEV read-out: the AI cars on the road, for browser checks. */
+  debugAiCars(): Array<{ key: string; x: number; z: number; speed: number; trafficId: number | null; light: string | null; toLineMeters: number | null }> {
+    const info = new Map((this.trafficRuntime?.system.activeCars() ?? []).map((c) => [c.id, c] as const));
+    return this.aiCars().map((c) => {
+      const car = c.trafficId === null ? undefined : info.get(c.trafficId);
+      return { key: c.key, x: c.x, z: c.z, speed: c.speed, trafficId: c.trafficId, light: car?.light ?? null, toLineMeters: car?.toLineMeters ?? null };
+    });
+  }
+
+  /** DEV read-out: the AI car the pursuit is chasing (its key), or null. */
+  debugAiOffender(): string | null {
+    return this.offenderKey;
+  }
+
+  /** The AI cars on the road: traffic vehicles, then opponents. Keys are stable while a car is in the world. */
+  private aiCars(): Array<{ key: string; x: number; z: number; yaw: number; speed: number; trafficId: number | null }> {
+    const out: Array<{ key: string; x: number; z: number; yaw: number; speed: number; trafficId: number | null }> = [];
+    const traffic = this.trafficRuntime;
+    if (traffic) {
+      for (const c of traffic.system.activeCars()) out.push({ key: `t${c.id}`, x: c.x, z: c.z, yaw: c.yaw, speed: c.speed, trafficId: c.id });
+    }
+    const opponents = this.opponentSystem;
+    if (opponents) {
+      opponents.opponents.forEach((o, index) => {
+        out.push({ key: `o${index}`, x: o.state.position.x, z: o.state.position.z, yaw: o.state.yaw, speed: o.state.speed, trafficId: null });
+      });
+    }
+    return out;
+  }
+
+  /** Red-light violations so far in this world (counted whether or not a police car saw them). */
+  signalViolations(): number {
+    return this.trafficSignals ? this.trafficSignals.violations : 0;
+  }
+
+  railCrossingState(): import('../simulation/railCrossing').RailCrossingSnapshot | null {
+    return this.railCrossing ? this.railCrossing.state(this.simulatedSeconds) : null;
+  }
+
+  /** Toll gate states for presentation. Empty when the world has no gates. */
+  tollGateStates(): TollGateState[] {
+    return this.tollGates ? this.tollGates.states() : [];
   }
 
   get droppedSeconds(): number {

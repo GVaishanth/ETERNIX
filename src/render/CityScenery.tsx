@@ -16,6 +16,7 @@ import {
 import { LAMP_COLOUR, type CityScenery as CityData } from '../world/city/cityScenery';
 import { buildCityInstances, type CityInstance } from './cityInstances';
 import { createLampPoolTexture, lampHeadEmissive, lampPoolOpacity, registerNightLight, LAMP_HEAD_EMISSIVE } from './nightLights';
+import { applyFacadeWindows } from './surfaceDetail';
 
 /*
  * Renders the city scenery as four instanced meshes (box, cylinder, cone, sphere) with one shared material each. Colour
@@ -23,8 +24,25 @@ import { createLampPoolTexture, lampHeadEmissive, lampPoolOpacity, registerNight
  * per frame. Geometries and materials are disposed on unmount.
  */
 
+/**
+ * Segment counts of the curved prop shapes. The default is the streamed game's; the 4K test page asks for finer shapes.
+ * It changes only the shape's facets, never a prop's position or size.
+ */
+export interface CityDetail {
+  /** Sides of the poles, lamp posts, and trunks. */
+  readonly cylinderSegments: number;
+  /** Sides of the pine cones. */
+  readonly coneSegments: number;
+  /** Subdivision level of the round tree crowns (0 is a 20-faced icosahedron). */
+  readonly crownDetail: number;
+}
+
+/** The game's detail. Unchanged from before the option existed. */
+export const STANDARD_CITY_DETAIL: CityDetail = { cylinderSegments: 10, coneSegments: 4, crownDetail: 1 };
+
 export interface CitySceneryProps {
   scenery: CityData;
+  detail?: CityDetail;
 }
 
 interface Layer {
@@ -48,30 +66,37 @@ function applyInstances(mesh: InstancedMesh | null, instances: CityInstance[]): 
   mesh.computeBoundingSphere();
 }
 
-export function CityScenery({ scenery }: CitySceneryProps) {
+/** Tall boxes (towers, blocks, warehouses) get window grids. Applied once, when the layer's material is made. */
+function boxesWithWindows(layer: Layer): Layer {
+  applyFacadeWindows(layer.material);
+  return layer;
+}
+
+export function CityScenery({ scenery, detail = STANDARD_CITY_DETAIL }: CitySceneryProps) {
   const instances = useMemo(() => buildCityInstances(scenery), [scenery]);
 
   // Unit geometry with the base on y = 0, so instance matrices place each object directly.
+  const { cylinderSegments, coneSegments, crownDetail } = detail;
   const layers = useMemo(() => {
     const box = new BoxGeometry(1, 1, 1);
     box.translate(0, 0.5, 0);
-    const cylinder = new CylinderGeometry(1, 1, 1, 10);
+    const cylinder = new CylinderGeometry(1, 1, 1, cylinderSegments);
     cylinder.translate(0, 0.5, 0);
-    const cone = new ConeGeometry(1, 1, 4);
+    const cone = new ConeGeometry(1, 1, coneSegments);
     cone.translate(0, 0.5, 0);
-    const sphere = new IcosahedronGeometry(1, 1);
+    const sphere = new IcosahedronGeometry(1, crownDetail);
     const make = (name: string, geometry: BufferGeometry): Layer => ({
       name,
       geometry,
       material: new MeshStandardMaterial({ color: '#ffffff', roughness: 0.85 }),
     });
     return {
-      boxes: make('CityBoxes', box),
+      boxes: boxesWithWindows(make('CityBoxes', box)),
       cylinders: make('CityCylinders', cylinder),
       cones: make('CityCones', cone),
       crowns: make('CityTreeCrowns', sphere),
     };
-  }, []);
+  }, [cylinderSegments, coneSegments, crownDetail]);
 
   // Lamp heads and light pools: their own materials, which the night level changes (nightLights.ts).
   const lampLayers = useMemo(() => {

@@ -5,8 +5,8 @@ import { buildCityScenery, type CityScenery } from './cityScenery';
 
 /*
  * The looping city's scenery. Built from the loop's own node range, so the far row and column of the finite layout (node
- * index 10) are never generated: they are the same places as the near row and column (node index -4). Positions that the
- * generator places just outside the base domain (street furniture on the -4 row sits about 12 m beyond -1200) are then
+ * index 24) are never generated: they are the same places as the near row and column (node index -6). Positions that the
+ * generator places just outside the base domain (street furniture on the -6 row sits about 12 m beyond -1600) are then
  * wrapped into the base domain [origin, origin + period), so every object has one canonical chunk.
  */
 
@@ -37,9 +37,22 @@ export function wrapSceneryToBase(scenery: CityScenery, periodMeters: number): C
       const dz = shift(part.z);
       return dx === 0 && dz === 0 ? part : { ...part, x: part.x + dx, z: part.z + dz };
     }),
+    roadside: scenery.roadside.map((part) => {
+      const dx = shift(part.x);
+      const dz = shift(part.z);
+      return dx === 0 && dz === 0 ? part : { ...part, x: part.x + dx, z: part.z + dz };
+    }),
     trees: scenery.trees.map((tree) => ({ ...tree, x: wrap(tree.x), z: wrap(tree.z) })),
     lamps: scenery.lamps.map((lamp) => ({ ...lamp, x: wrap(lamp.x), z: wrap(lamp.z) })),
     signs: scenery.signs.map((sign) => ({ ...sign, x: wrap(sign.x), z: wrap(sign.z) })),
+    fields: scenery.fields.map((field) => {
+      // A field moves as one piece: its shift is the shift of its crop-area centre.
+      const dx = shift((field.hay.x0 + field.hay.x1) / 2);
+      const dz = shift((field.hay.z0 + field.hay.z1) / 2);
+      if (dx === 0 && dz === 0) return field;
+      const { hay } = field;
+      return { ...field, hay: { x0: hay.x0 + dx, x1: hay.x1 + dx, z0: hay.z0 + dz, z1: hay.z1 + dz }, accessX: field.accessX + dx };
+    }),
     cells: scenery.cells,
   };
 }

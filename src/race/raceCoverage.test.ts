@@ -14,8 +14,24 @@ import type { RaceEventDefinition } from './raceTypes';
 
 const graph: LaneGraph = buildLaneGraph(buildLoopCityNetwork());
 
-const DIVISION_1_RACE_IDS = ['career-warmup-race', 'career-block-race', 'career-checkpoint-race', 'career-clock-race', 'rival-mara-race'];
-const DIVISION_2_RACE_IDS = ['career-warehouse-race', 'career-seam-race', 'career-tight-race', 'rival-adair-race'];
+const DIVISION_1_RACE_IDS = [
+  'career-warmup-race',
+  'career-block-race',
+  'career-checkpoint-race',
+  'career-clock-race',
+  'career-quay-race',
+  'rival-mara-race',
+  'rival-teo-race',
+];
+const DIVISION_2_RACE_IDS = [
+  'career-warehouse-race',
+  'career-seam-race',
+  'career-tight-race',
+  'career-ridge-race',
+  'rival-juno-race',
+  'rival-kai-race',
+  'rival-adair-race',
+];
 
 /** The fastest car's top speed, m/s (300 km/h). */
 const TOP_SPEED_CAP_MPS = 300 / 3.6;
@@ -44,8 +60,8 @@ function streetsDriven(ids: readonly string[]): Set<string> {
 describe('race routes: designed streets are driven in order', () => {
   const withVia = CAREER_RACE_EVENTS.filter((event) => (event.legVia?.length ?? 0) > 0);
 
-  it('the nine Division 1 and Division 2 races have a via list, and no other race does', () => {
-    const designed = [...DIVISION_1_RACE_IDS, ...DIVISION_2_RACE_IDS].sort();
+  it('every career and open race has a designed via list (the 30 races of the 33 layouts)', () => {
+    const designed = CAREER_RACE_EVENTS.map((event) => event.id).sort();
     expect(withVia.map((event) => event.id).sort()).toEqual(designed);
   });
 
@@ -74,8 +90,13 @@ describe('race routes: coverage of the city streets', () => {
 });
 
 describe('Division 2 rivals are harder than Division 1 rivals', () => {
-  it('every Division 2 race is on the hardest difficulty', () => {
-    for (const id of DIVISION_2_RACE_IDS) expect(raceOf(id).difficulty, id).toBe(3);
+  it('Division 2 rivals are harder on average than Division 1 rivals, and the two toughest (Kai and Adair) are on the hardest difficulty', () => {
+    const d1Rivals = ['rival-mara-race', 'rival-teo-race'];
+    const d2Rivals = ['rival-juno-race', 'rival-kai-race', 'rival-adair-race'];
+    const average = (ids: readonly string[]): number => ids.reduce((sum, id) => sum + raceOf(id).difficulty, 0) / ids.length;
+    expect(average(d2Rivals)).toBeGreaterThan(average(d1Rivals));
+    expect(raceOf('rival-kai-race').difficulty).toBe(3);
+    expect(raceOf('rival-adair-race').difficulty).toBe(3);
   });
 
   it('no rival is capped above the fastest car at any grid place', () => {

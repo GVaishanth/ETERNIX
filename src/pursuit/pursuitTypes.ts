@@ -23,7 +23,7 @@ export type UnitRole = 'patrol' | 'chase' | 'intercept' | 'search';
  * An offence that starts or feeds a pursuit. The built-in detectors report these. Later systems can report the same
  * kinds through the trigger interface. Adding a kind here is a code change, by design.
  */
-export type OffenceKind = 'speeding' | 'collision';
+export type OffenceKind = 'speeding' | 'collision' | 'red-light';
 
 /** Why a session ended. Set once, when the session returns to INACTIVE. */
 export type PursuitEndReason = 'cooldown' | 'busted' | 'aborted-reset' | 'cancelled' | 'no-units';

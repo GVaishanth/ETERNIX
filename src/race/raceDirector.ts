@@ -39,6 +39,8 @@ export interface RaceResult {
 export interface RaceNotice {
   id: number;
   text: string;
+  /** A checkpoint acknowledgement. The HUD shows these as its own feedback, not in the notice list. */
+  checkpoint?: boolean;
   /** Race time (seconds) when the notice was produced. */
   atSeconds: number;
 }
@@ -250,7 +252,7 @@ export class RaceDirector {
     if (event.kind === 'gate-passed') {
       if (event.racerId === PLAYER_ID) {
         const gate = this.route.gates.find((g) => g.id === event.gateId);
-        this.pushNotice(`${gate?.label ?? event.gateId} passed`);
+        this.pushNotice(`${gate?.label ?? event.gateId} passed`, true);
       }
     } else if (event.kind === 'out-of-order') {
       if (event.racerId === PLAYER_ID) {
@@ -301,9 +303,9 @@ export class RaceDirector {
     this.standingsValue = rankRacers(this.racers, this.route);
   }
 
-  private pushNotice(text: string): void {
+  private pushNotice(text: string, checkpoint = false): void {
     this.noticeSeq += 1;
-    this.noticesValue.push({ id: this.noticeSeq, text, atSeconds: this.session.raceElapsed });
+    this.noticesValue.push({ id: this.noticeSeq, text, atSeconds: this.session.raceElapsed, checkpoint });
     if (this.noticesValue.length > NOTICE_LIMIT) this.noticesValue.shift();
   }
 

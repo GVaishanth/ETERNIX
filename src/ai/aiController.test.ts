@@ -152,6 +152,19 @@ describe('opponent drives the circuit (step 9)', () => {
     expect(decision.input.throttle * decision.input.brake).toBe(0);
     expect(VEHICLE_CONFIG.maxForwardSpeedMps).toBeGreaterThan(0);
   });
+
+  it('senses a stopped car ahead on its own level, and not one on another level (the road above the tunnel)', () => {
+    const driver = new AiDriver(graph, 'S1:F:0', 10);
+    const state = { ...createStateAt('S1:F:0', 10), speed: 10 };
+    const level = { ...state, position: { ...state.position, y: 0 } };
+    const above = { ...state, position: { ...state.position, y: 27 } };
+    const sameLevel: AiObstacle = { key: 'traffic:9', box: boxAhead('S1:F:0', 40), speedMps: 0, y: 0 };
+    const roadAbove: AiObstacle = { key: 'traffic:10', box: boxAhead('S1:F:0', 40), speedMps: 0, y: 27 };
+    expect(driver.decide(level, [sameLevel]).obstacleGapMeters, 'same level').not.toBeNull();
+    expect(driver.decide(level, [roadAbove]).obstacleGapMeters, 'car above is not sensed').toBeNull();
+    expect(driver.decide(above, [sameLevel]).obstacleGapMeters, 'car below is not sensed from the road above').toBeNull();
+    expect(driver.decide(above, [roadAbove]).obstacleGapMeters, 'same level above').not.toBeNull();
+  });
 });
 
 describe('circuit with traffic and opponents (step 9 integration)', () => {

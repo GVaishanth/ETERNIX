@@ -4,7 +4,7 @@ import type { VehicleDesignProfile } from '../vehicles/designProfile';
 import { buildBodyParts, bodyFrameFromConfig } from './vehicleModel/bodyParts';
 import type { VehiclePart } from './vehicleModel/partTypes';
 
-export type { VehiclePart, VehiclePartRole, BoxPart, CylinderPart, ArchPart, LoftPart, WheelPart } from './vehicleModel/partTypes';
+export type { VehiclePart, VehiclePartRole, BoxPart, CylinderPart, ArchPart, LoftPart, LensPart, WheelPart } from './vehicleModel/partTypes';
 
 /*
  * Pure description of one procedural car, in SIMULATION space, relative to the vehicle origin.

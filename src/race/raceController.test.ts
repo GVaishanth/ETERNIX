@@ -522,3 +522,21 @@ describe('race controller: the grid and the rivals on two lanes', () => {
   });
 });
 
+
+describe('race controller: the next gate carries its lane height (Stage 29)', () => {
+  it('nextGatePose writes the height of the next gate, the height of its own lane', () => {
+    const { sim, race } = makeRig();
+    const route = race.entries[0]!.route;
+    const grid = route.grid;
+    sim.placeVehicle({ x: grid.x, y: 0, z: grid.z }, grid.yawRadians);
+    runSteps(sim, 1);
+    expect(race.confirm()).toBe(true);
+    const out = { x: Number.NaN, z: Number.NaN, yaw: Number.NaN, heightMeters: Number.NaN };
+    expect(race.nextGatePose(out)).toBe(true);
+    const gate = route.gates[0]!;
+    expect(out.x).toBe(gate.x);
+    expect(out.z).toBe(gate.z);
+    expect(out.heightMeters).toBe(gate.heightMeters);
+    expect(Number.isFinite(out.heightMeters)).toBe(true);
+  });
+});

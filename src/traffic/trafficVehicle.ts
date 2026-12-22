@@ -32,6 +32,8 @@ export interface TrafficVehicle {
   leaderGapMeters: number | null;
   /** Speed of the leader at the last step, m/s. Null when the road ahead is clear. */
   leaderSpeed: number | null;
+  /** Seconds left while the police hold the vehicle at a stop. Zero when it drives on. */
+  holdSeconds: number;
   /** Id of the vehicle this one follows, or null. */
   leaderId: number | null;
   /** True when the leader is the player's car, not another traffic vehicle. */
@@ -58,6 +60,7 @@ export function createInactiveTrafficVehicle(id: number): TrafficVehicle {
     accel: 0,
     leaderGapMeters: null,
     leaderSpeed: null,
+    holdSeconds: 0,
     leaderId: null,
     leaderIsPlayer: false,
     stoppedSeconds: 0,

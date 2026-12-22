@@ -9,6 +9,11 @@ import type { RaceController } from '../race/raceController';
 import type { WorldDefinition } from '../world/worlds';
 import { Garage } from './Garage';
 
+/** A touch screen (coarse pointer) has no V key, so the launch copy names the button instead. */
+function isCoarsePointer(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true;
+}
+
 /** How often the entry rule is re-read for the button. The key press is always checked fresh in the render loop. */
 const GATE_POLL_MS = 200;
 
@@ -77,7 +82,7 @@ export function GarageLauncher({ simulation, race, pursuit, world, onAction }: G
             Garage · V
           </button>
           <span className="garage-launch-reason" role="status">
-            {gate.allowed ? 'Ready. Press V or the button to open the garage.' : gate.reason}
+            {gate.allowed ? (isCoarsePointer() ? 'Ready. Tap Garage to open it.' : 'Ready. Press V or the button to open the garage.') : gate.reason}
           </span>
         </div>
       ) : null}

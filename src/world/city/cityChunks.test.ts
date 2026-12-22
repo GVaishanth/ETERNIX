@@ -15,9 +15,11 @@ import { createCityStreamingSet, partitionBlocks, partitionScenery } from './cit
 const SIZE = WORLD_STREAMING_CONFIG.chunkSizeMeters;
 const network = buildCityNetwork();
 const scenery = buildCityScenery();
+// One streaming set, shared by every test below. Each full build holds hundreds of thousands of objects, and building the
+// set again per describe pushed the worker past the sandbox's memory (the OOM kill in the full-suite run).
+const set = createCityStreamingSet(network, scenery, ROAD_TEST_BLOCKS);
 
 describe('city chunk assignment', () => {
-  const set = createCityStreamingSet(network, scenery, ROAD_TEST_BLOCKS);
 
   it('puts every scenery object in exactly one chunk', () => {
     const parts = partitionScenery(scenery, SIZE);
@@ -87,7 +89,6 @@ describe('city chunk assignment', () => {
 describe('road continuity across chunks', () => {
   const prepared = prepareRoadInput(network);
   const whole = buildRoadMeshData(network, { prepared, blocks: [] });
-  const set = createCityStreamingSet(network, scenery, ROAD_TEST_BLOCKS);
 
   it('builds every segment exactly once: per-chunk triangle and vertex counts add up to the whole network', () => {
     const sum = { asphalt: 0, asphaltVertices: 0, shoulders: 0, markingsWhite: 0, markingsYellow: 0, guardrails: 0, posts: 0 };

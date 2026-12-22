@@ -340,7 +340,7 @@ Implemented and verified (see sections 14 and 15):
 
 - Part 4: traffic vehicles, spawning, collisions, and opponent AI on the shared vehicle controller (section 17)
 - Part 5: connected fictional city with five districts, world bounds recovery, minimap (section 18)
-- Part 6: Sprint and Circuit races with ordered checkpoints, a six-racer field (five rivals and the player), provisional rewards (section 19; open items in 19.11; the current rules are in 19.13)
+- Part 6: Sprint and Circuit races with ordered checkpoints, two rivals, provisional rewards (section 19; open items in 19.11)
 - Part 7: police pursuit: state machine, witnessed triggers, five heat levels, road-graph routing, search, escape, cooldown, capture (BUSTED), HUD, DEV diagnostics (section 20; open items in 20.11)
 - Part 3: road network on the test circuit (see section 9):
   - typed road data model (segments, ports, connections, network), deterministic builders
@@ -773,18 +773,16 @@ shows behaviour that does not match the source.
 ### 19.1 Architecture
 
 - `src/config/raceConfig.ts`: race tuning (approach and exit radii, standings interval 6 steps = 10 Hz, progress window,
-  place multipliers `[1, 0.6, 0.35, 0.2, 0, 0]`, the place pace factors, anchor and marker clearances, `RACE_MIN_RACERS = 6`,
-  `RACE_OPPONENT_CAPACITY = 5`, difficulty speed factors `{1: 0.8, 2: 0.9, 3: 1}`).
-- `src/race/raceEvents.ts`: data only. `SPRINT_EASTSIDE` (5 opponents, time limit 240 s, base reward 300) and
-  `CIRCUIT_BLOCK` (id `circuit-block`, 2 laps, 5 opponents, no time limit, base reward 400). `RACE_EVENTS` lists both.
-- `src/race/pace.ts`: rival pace (pure). The place pace factor, and a rival's speed cap from its event pace and its place.
+  place multipliers `[1, 0.6, 0.35, 0.2]`, anchor and marker clearances, `RACE_OPPONENT_CAPACITY = 3`, difficulty speed
+  factors `{1: 0.8, 2: 0.9, 3: 1}`).
+- `src/race/raceEvents.ts`: data only. `SPRINT_EASTSIDE` (2 opponents, time limit 240 s, base reward 300) and
+  `CIRCUIT_BLOCK` (id `circuit-block`, 2 laps, 2 opponents, no time limit, base reward 400). `RACE_EVENTS` lists both.
 - `src/race/raceRoute.ts`: builds a `RaceRoute` on the road graph (lane chain, gates, grid, marker, polyline) and
   validates it. Returns `RouteIssue` diagnostics with codes. A circuit needs laps ≥ 2 (`laps-invalid`).
 - `src/race/raceStateMachine.ts`, `raceSession.ts`, `raceDirector.ts`: state machine, session, and per-attempt
   director (countdown, timer, results, abort, timeout, retry).
 - `src/race/raceProgress.ts`: per-racer progress from real positions: gates in order, laps, finish, out-of-order events.
-- `src/race/grid.ts`: single-file grid behind the start anchor. Rows 12 m apart. Rivals take rows 0 to 4 and the player takes
-  the last row, so the player starts last (section 19.13).
+- `src/race/grid.ts`: single-file grid behind the start anchor. Rows 10 m apart; the player is on row 0.
 - `src/race/standings.ts`, `rewards.ts`, `raceFormat.ts`: standings, provisional reward ledger, display text.
 - `src/race/raceController.ts`: the only race owner in the step loop (`afterStep`, `inputFor`, `confirm`, `cancel`,
   `syncPaused`). Builds and attaches opponents, holds traffic during a race, retires finished opponents.
@@ -837,9 +835,8 @@ No separate physics, no racing or overtaking logic, no rubber-banding.
 
 Race-specific policy, all in code:
 - Route: `nextLaneOf` follows the race route's lane chain, falling back to the graph successor after the route ends.
-- Pace (changed this phase, section 19.13): a rival's cap is its event pace (`opponentTopSpeedMps` × `RACE_DIFFICULTY_SPEED_FACTOR`)
-  times the place factor for the place it holds now, re-read from the standings every fixed step. Sprint (28 m/s, difficulty 2)
-  is 25.2 m/s base: 27.7 m/s for first, 22.2 m/s for sixth. Circuit (28 m/s, difficulty 1) is 22.4 m/s base.
+- Pace: `speedCapMps = opponentTopSpeedMps × RACE_DIFFICULTY_SPEED_FACTOR[difficulty]`. Sprint: difficulty 2, 24 × 0.9
+  = 21.6 m/s. Circuit: difficulty 1, 24 × 0.8 = 19.2 m/s.
 - Grid hold: opponents are held by an input override during COUNTDOWN.
 - Curve speed (changed this phase): `v = sqrt(a_lat / κmax)`, where κmax is the sharpest curvature over 45 m ahead
   measured on 4 m arcs. The earlier 35 m-window average let rivals enter junction connectors too fast.
@@ -874,7 +871,7 @@ distances, recomputed at 10 Hz.
 ### 19.8 Rewards
 
 Rewards are provisional. Part 8 (section 21.10) credits each new grant to the persistent garage balance. The per-attempt ledger still de-duplicates, so a grant is never credited twice.
-`rewardForPlace(base, place)` = base × multiplier (1st 1.0, 2nd 0.6, 3rd 0.35, 4th 0.2, 5th and 6th 0, changed this phase). A reward is granted at most
+`rewardForPlace(base, place)` = base × multiplier (1st 1.0, 2nd 0.6, 3rd 0.35, 4th 0.2). A reward is granted at most
 once per attempt. Cancel and abort grant nothing. Retry does not duplicate a reward. Sprint 1st = 300 credits, Circuit
 1st = 400 credits (base values).
 
@@ -898,7 +895,7 @@ Automated (Vitest, final code, this phase):
 Browser (`tools/browser-race.py`, dev server, two rivals). Runs on the restarted dev server are the evidence; the
 server was restarted after a stale-module problem (see the note above).
 - C, D, E, errors in one run (`C D E errors`, before the last changes): 35/35 passed (C 20, D 4, E 9, errors 2).
-- E (Sprint), final code (log not kept): 11/11. Finished 3rd of 3 at 166.88 s, +105 provisional, granted
+- E (Sprint), final code (`/tmp/race_E_final.log`): 11/11. Finished 3rd of 3 at 166.88 s, +105 provisional, granted
   once. Both rivals finished first and second. Retry places the car on the grid (−349.80, −401.80) with no duplicate
   reward. Earlier E11 run: 11/11 on the same behaviour.
 - J (Circuit, two laps), on the restarted dev server:
@@ -1000,33 +997,6 @@ mid-race screenshot covers the HUD only in part).
 
 Part 8 implemented the garage, purchasing, upgrades, paint, and persistence (section 21). Career progression and blacklist remain out of scope.
 
-### 19.13 Field, pace, grid, and rewards (current rules)
-
-This section records the current rules. Where an older section gives different numbers, this one is correct.
-
-- **Browser speed check (2026-10-18).** Eastside Sprint (`tools/browser-speed.py race`, finished): the peak rival speed was 52.3 m/s (188 km/h) over 533 samples. The place-1 cap for this Sprint is 25.2 × 1.1 × 2.5 = 69.3 m/s, and the pre-change cap was 27.7 m/s. The peak is about 1.9 times the old cap but below the new ceiling, so the cap did not bind. Rival speeds were not measured on the Seam Sprint.
-- **AI speed (current).** Race rivals' caps are multiplied by `RACE_CONFIG.aiSpeedMultiplier` = 2.5 (`src/race/pace.ts`, `rivalSpeedCapMps`). This applies in races only. Traffic and the player are not affected. Not yet checked in a browser run. Section 19.12 and the Part 6 notes describe the earlier two-rival phase.
-
-- **Field.** Every race has six racers: the player and five rivals (`RACE_MIN_RACERS` = 6, `RACE_OPPONENT_CAPACITY` = 5). Every event sets `opponentCount` = 5, including the loop-only Seam Sprint.
-- **Solo exception.** The career Clock Run (`career-clock-race`) is solo: no rivals, no time limit, and no pace. It is the one race the six-racer rule does not apply to. A test checks that it is the only solo race.
-- **Grid.** The Sprint and Seam Sprint start anchors are `s` = 65 m on the first lane (they were 40 m, then 60 m). The Circuit's start and finish line also moved to `s` = 65, so both still share one line. Rivals take rows 0 to 4, and the player takes row 5, the last row, so the player starts last. Rows are 12 m apart (was 10 m). The last row sits 5 m from the lane start, the edge clearance the route validator requires. `raceRoute.ts` needed no change: every row sits on the route's lanes at or after the lane start, which a test checks for both events.
-- **Pace.** Each rival's speed cap is re-read from the standings every fixed step (`applyRivalPace`, then `AiDriver.setSpeedCap`). The cap is the event pace (`opponentTopSpeedMps` × `RACE_DIFFICULTY_SPEED_FACTOR`) times the place factor `RACE_CONFIG.placePaceFactor` = `[1.1, 1.05, 1, 0.96, 0.92, 0.88]`. So the leader is fastest and the last place is slowest. A rival that moves up gets a faster cap. A place past the table uses the last value.
-- **Setter.** `setSpeedCap` changes only the cap. It keeps the route and the driving rules, so a pace change never re-routes a rival.
-- **Rewards.** `placeRewardMultiplier` = `[1, 0.6, 0.35, 0.2, 0, 0]`. Places 5 and 6 earn nothing. A place past the table earns nothing either, because its last value is 0.
-- **Entry gate.** The Sprint's approach marker sits beside its start anchor (`s` = 65, moved from 40 then 60), so the card opens at the grid. The Circuit's marker stays at `s` = 80, 15 m ahead of its anchor (it was 20 m). The loop-only Seam Sprint (`SEAM_SPRINT`, in `LOOP_RACE_EVENTS`, not in `RACE_EVENTS`) also has five rivals and its start and marker moved to `s` = 65 (from 40, then 60). Its browser race runs were not repeated in this pass.
-
-Tests for this rule: `src/race/pace.test.ts` (place table, caps, base pace), `src/race/raceRules.test.ts` (six-racer field, the solo exception, capacity, grid order, grid rows on the route), `src/race/raceDirector.test.ts` (five rivals, the player's slot), `src/race/raceController.test.ts` (rivals on their slots, and each rival's live cap equal to its place's cap), `src/race/rewards.test.ts` and `rewardLedger.test.ts` (places 5 and 6 pay 0), and `src/career/careerExpansion.test.ts` (career field sizes).
-
-Browser checks (`tools/browser-race.py`, `world=city`, Eastside Sprint): run 1 (log not kept) and run 2 (log not kept) both finished in place 6 of 6 with reward 0. Run 2 passed 35 of 35 checks, including the grid checks C start, D grid, and E retry, which now read the player's slot from the route (`playerGrid`). Run 1's four grid FAILs were a stale script expectation (it compared to row 0), not a game fault.
-
-**Start queue (found in browser, now mitigated by wider rows).** The player starts last, behind five rivals on the same lane. At 10 m row spacing, a rival's obstacle rule treated the gap as inside its 6 m stop gap, so the rivals at the back stalled at rest about 1.7 s after GO, and the player's bot drove into them (37 `opponent-player` contacts in runs 1 and 2). Rows are now 12 m apart. In run 3 (log not kept) no rival stalled (`stall1` 0 times, was 1), the rivals moved at about 2.5 m/s at GO, and the race finished 6th of 6 in 167.83 s with 35 of 35 checks passed. The player's bot still touched the rival queue 31 times between about 2 and 13 s and did not touch it again. A human driver can steer around the queue, so this is measured for the bot only. The guardrail contact count (about 190 per race) was observed in every run and was not investigated.
-
-Seam Sprint (loop world, `tools/browser-race.py ... S errors`): 10 of 10 checks passed (`browser-output/part6/report_race.json`). Re-run on the current build (2026-10-18, with the 2.5x rival pace): 10 of 10 again, finish at 53.13 s (the earlier run was 54.02 s), no relocation at the seam. The report file was overwritten by the re-run. The car crossed the seam with no relocation and finished 6th of 6 at 54.02 s, reward 0.
-
-Block Circuit (city world, `... J errors`): **not passing.** The test driver did not finish the two laps. In the current configuration it reached lap 2 at about 220 s, and by 373 s it was still on lap 2 with about 1250 guardrail contacts. The baseline with the old values (10 m rows, Circuit start at s=60), run the same way, also was not finished at 348 s, with 829 guardrail contacts. So the spacing and start change does not explain it. The cause was not found: the pure-pursuit test driver keeps scraping the guardrail near the start/finish lane. Whether a person can finish the circuit is not known. Open item.
-
-The rival pace and the six-car grid are covered by the automated tests above.
-
 ## 20. Police pursuit (Part 7)
 
 Status: implemented and verified in automated tests and in the DEV browser run, with the open items listed in 20.11. Part 8 has not been started.
@@ -1070,7 +1040,6 @@ States: `INACTIVE`, `DETECTION`, `INITIATING`, `PURSUING`, `ESCALATING`, `SEARCH
 ### 20.5 Capture (BUSTED)
 
 - A pursuing unit within 7 m of the player, with the player below 3 m/s, held for 2.5 s, enters BUSTED. BUSTED shows for 3 s, then the session ends with reason `busted`.
-- A tag alone does not bust. Contact is not the trigger for the bust; a ram only starts the 1.5 s driving lockout (section 20.13). The capture hold is: the car must stay within 7 m of a pursuing unit, below 3 m/s, for 2.5 s without a break. The hold resets to zero the moment the car is out of range or moving at 3 m/s or more, so a car that is tagged and drives on is not busted.
 - The rule never moves or disables the car. The player can always drive away, and capture is decided by range, speed, and hold time only.
 - Contact still pushes the two cars apart with the shared contact rule. A rammed car can be pushed up to speed, which resets the capture hold.
 
@@ -1080,11 +1049,11 @@ Five levels, data driven. Thresholds rise and are validated at construction. Lev
 
 | Level | Heat threshold | Max units | Speed cap (m/s) | Deploy interval (s) | Search (s) |
 |---|---|---|---|---|---|
-| 1 | 0 | 1 | 26 | 0 | 14 |
-| 2 | 20 | 2 | 29 | 6 | 16 |
-| 3 | 40 | 2 | 32 | 6 | 18 |
-| 4 | 65 | 3 | 36 | 5 | 20 |
-| 5 | 85 | 4 | 40 | 5 | 24 |
+| 1 | 0 | 1 | 22 | 0 | 14 |
+| 2 | 20 | 2 | 24 | 6 | 16 |
+| 3 | 40 | 2 | 27 | 6 | 18 |
+| 4 | 65 | 3 | 31 | 5 | 20 |
+| 5 | 85 | 4 | 35 | 5 | 24 |
 
 - Detection adds 10 heat once. A running pursuit adds 1 heat per second. A repeat offence adds 5, rate limited to one per 4 s.
 - Heat never drops on a corner. It falls only in COOLDOWN, and it is cleared at session end, so it is pursuit intensity only, not progression.
@@ -1095,7 +1064,7 @@ Five levels, data driven. Thresholds rise and are validated at construction. Lev
 - Police are `OpponentSystem` units with `recyclable: false` and `releasable: false`. They use the shared `AiDriver`, the shared vehicle model, and the shared contact rule. Nothing teleports a unit toward the player. The only placements are deployments and patrol respawns, and they are validated first.
 - `LaneRouter.planTo` runs one Dijkstra over the lane graph, with a 60 m penalty for opposing heading. The route is a successor map that the driver uses through its `nextLaneOf` policy.
 - Replanning is bounded: every 2 s, or when the target has moved 25 m, or when a unit is stuck. Never every step.
-- Targets: a chaser aims 2 m behind the player's centre (`routing.chaseBehindMeters`), so it comes up on the tail and tags the car; a search unit drives to the last known position; an intercept unit aims 180 m ahead of the player on the player's lane chain, approaching by a route that avoids the chaser's lanes.
+- Targets: a chaser drives at the player; a search unit drives to the last known position; an intercept unit aims 180 m ahead of the player on the player's lane chain, approaching by a route that avoids the chaser's lanes.
 - Lane graph: forward lanes form two components (one per lane index), because there are no lane changes. Units stay on their lane index by design, and routing never crosses lane indices.
 - Engaged units exempt the player from their obstacle list (`OpponentSystem.setObstacleExemption`). Without it, a chaser brakes for the stopped player and stalls about 9 m short of the 7 m capture range. This was found by the browser run and is covered by a regression test that fails without the exemption (20.10). Patrols keep the player as an obstacle.
 - Stuck handling: a unit that wants to move but has speed under 0.5 m/s is replanned after 6 s and removed after 12 s. Removal retires the unit. Nothing is moved to unstick it.
@@ -1121,7 +1090,7 @@ Five levels, data driven. Thresholds rise and are validated at construction. Lev
 Automated (run with `npx vitest run`):
 
 - Pure layer: `pursuitStateMachine.test.ts`, `heat.test.ts`, `sight.test.ts`, `policeRouting.test.ts`, `deployment.test.ts`, `pursuitSession.test.ts`. These cover transitions, escalation thresholds, route selection, search, escape, cooldown, and cleanup, plus a long randomised invariant run.
-- Controller (`pursuitController.test.ts`, 18 tests, real simulation on the city graph): start state and patrol placement; no auto-start; unwitnessed offence refused; witnessed detection; race refusal with the police still; the detection, initiation, pursuit path with no illegal transitions and a planned chase route; lights only on engaged units; no teleport (displacement bounded per step, with deployments counted); bounded pool; search, escape, and cooldown end; cleanup after the end; reset and double reset; a chaser reaches capture range behind a stopped player (regression, fails without the exemption); a held player is captured, BUSTED then INACTIVE with reason `busted`.
+- Controller (`pursuitController.test.ts`, 17 tests, real simulation on the city graph): start state and patrol placement; no auto-start; unwitnessed offence refused; witnessed detection; race refusal with the police still; the detection, initiation, pursuit path with no illegal transitions and a planned chase route; lights only on engaged units; no teleport (displacement bounded per step, with deployments counted); bounded pool; search, escape, and cooldown end; cleanup after the end; reset and double reset; a chaser reaches capture range behind a stopped player (regression, fails without the exemption); a held player is captured, BUSTED then INACTIVE with reason `busted`.
 - AI hooks (`src/ai/policeAi.test.ts`, 9 tests): `setPolicy` never teleports and applies the cap; `place` re-activates a slot with the given spec; `retire` stops a unit; an unknown id is refused; no stall recycle for police.
 - Race gate (`raceController.test.ts`): refused with the reason, then starts once the block clears.
 - Last full run: 57 test files, 562 tests, all passing. `npm run lint` clean. `npx tsc --noEmit` clean.
@@ -1148,10 +1117,6 @@ Open or unverified:
 - Chasers are not in the chase camera view in the captured frames (they are behind the camera). Route following is shown by lane changes and by the no-teleport check, not visually.
 - Stuck removal is tested in the controller (`pursuitController.test.ts`): a chaser held in place (fault injection, pose pinned with zero speed) is re-planned at 6 s and removed at 12 s. The test fails when the removal limit is raised to 1000 s, so it exercises the rule. Not yet seen in a browser run.
 - Capture (BUSTED) is covered by an automated test with the car pinned in place. It is not reached in the browser run, where the chasers did not reach a stop in range.
-- **Ram lockout (the answer to bust reachability).** Before this change, a stationary car was never busted in a browser: the chasers rammed it at 13 to 28 m/s, the ram flung it to 14 to 22 m/s, and the 2.5 s hold reset. The owner chose a ram lockout with braking. Now a pursuing unit that touches the player (an overlap in the simulation, during an active pursuit only) locks driving input for `PURSUIT_CONFIG.ram.lockoutSeconds` = 1.5 s. Inside the lockout the input is no throttle, no steering, and full brake, so the car slows to a stop. The lockout does not end the capture hold, and it never applies during a race. A reset clears it. The pure helpers are in `src/pursuit/ramLockout.ts` (tests in `ramLockout.test.ts`); the controller sets it (`onRam`, `driveInput`) and the simulation applies it.
-- **Browser result after the lockout.** `browser-output/part7/bust_probe.py` (150 s, car kept still, no keys): BUSTED at 44.8 s, back to INACTIVE at 54.0 s, minimum pursuer distance 4.45 m (the log was in `/tmp`, which does not persist, so it is not kept). `bust_check.py` passed 9 of 9 at the time (capture, end reason busted, fine 1500 to 900 with 600 charged, the toast, reset to the spawn within 0 m, and rest after the reset). Its log was in `/tmp` and is not kept; the re-run is below.
-- Speed caps rose this pass (section 20.13), and pursuing units now have 2.5 times those caps. The browser speed check is in 20.13 (the cap is applied at 65 m/s; the peak chase speed was 38.1 m/s). The chase feel at the new caps is not checked by hand.
-- **Re-run on the current build (2026-10-18).** `browser-output/part7/bust_check.py`: 9 of 9 passed. The car was captured (`INACTIVE > DETECTION > INITIATING > PURSUING > BUSTED > INACTIVE`), the end reason was `busted`, the fine took the save from 1500 to 900 (600 credits, 40%), the toast read "You lost 600 credits (40%)", and the car was back at the spawn with zero speed.
 - Reacquire is covered in the controller (SEARCHING, then PURSUING when a chaser sees the player again, through the real sight check) and in the session tests. Reacquire during COOLDOWN is covered by the session tests only. It is not in the browser run.
 - No manual review pass has been done beyond the screenshots above.
 - Production build succeeds. The bundle is 1.32 MB minified, and Vite prints its chunk-size warning. That warning was not compared against the pre-Part-7 build, so it is not confirmed as pre-existing.
@@ -1171,22 +1136,6 @@ Behaviour notes:
 ### 20.12 Part 6 items still open
 
 Part 6 open items (see 19.11a): step F (three rivals not attempted), J3 (gate-width fix applied, not reproduced), the G/H/I manual review, and a browser rapid-crossing check. The browser smoke run for Parts 1 to 2 has not been run.
-
-### 20.13 Pursuit driving, bust reset, and fine (current rules)
-
-- **Driving rules.** Each pursuing unit runs with `PURSUING_RULES`, built from `PURSUIT_CONFIG.drive`: it ignores obstacles on its route (`respectObstacles` false), corners at 5 m/s² (`curveLateralAccelMps2`, traffic uses 3.2), and keeps its speed when it loses the line (`easeWhenLost` false). Patrols keep the traffic rules.
-- **Rules are passed on every plan.** `setPolicy` falls back to the traffic rules when a policy omits `rules`. Every pursuing plan passes `PURSUING_RULES`. The one call that omits them (`speedCapMps: null`) runs only for a unit returned to patrol. A respawn or placement builds a new driver, so a patrol never keeps the pursuit rules or a stale cap.
-- **Speed caps.** Per level: 26, 29, 32, 36, and 40 m/s (was 22, 24, 27, 31, 35). See the heat table in 20.6. Pursuing units then get `PURSUIT_CONFIG.unit.pursuitSpeedMultiplier` = 2.5 (`capFor` in `pursuitController.ts`), so the effective caps are 65, 72.5, 80, 90, and 100 m/s. Traffic and the player are not affected. Browser check (`tools/browser-speed.py pursuit`, city world, 2026-10-18): each pursuing unit's applied cap, read from diagnostics `capMps`, was 65 m/s at level 1. Police peaked at 38.1 m/s over a 96 s chase. Near 28 m/s they were held in curves (a curve limit ahead, not measured directly). The vehicle's own top speed is 62 m/s. So the cap did not bind on this route: the city has no long straight, and the 65 m/s speed was not reached in a browser run. Unit test: every chasing unit's `capMps` is one of the heat-level caps times 2.5 (`pursuitController.test.ts`).
-- **Chase aim.** A chaser aims at a point 2 m behind the player's centre (`chaseAimPoint` in `src/pursuit/chaseAim.ts`), so it comes up on the tail and tags the car.
-- **Bust.** The session ends busted (section 20.5). The simulation sends the car to the spawn with zero speed after the step loop, with `reset()` (which returns the police to patrol) and `resetTraffic()`, and counts it in `bustCount`. Reading the flag is one-shot (`takeBustReset`).
-- **Camera.** The render loop snaps the chase camera (`chase.initialized = false`) only when `bustCount` changes. The camera never snaps otherwise.
-- **Fine.** `App` sends a busted session through `bustFineNotice` (`src/pursuit/bustNotice.ts`). It calls `garageService.chargeBustFine(40)`: 40% of the credits, rounded to whole credits, never more than the balance. The rule is `chargeBustFine` in `garageModel.ts`. The save is one write. The store changes only after the write succeeds. If the save fails, nothing is charged and the notice says so.
-- **Notice.** The toast (`PursuitHud`, shown for 5 s) reads, for example, `Busted. Back at the spawn. You lost 600 credits (40%).`, and `Busted. Back at the spawn. You had no credits to lose.` when the balance rounds to zero.
-- **Tag versus bust.** A tag alone does not bust (section 20.5). A ram does lock driving input for 1.5 s, so a car that is rammed and held still can then be busted. A car that drives away is not.
-
-Tests for this rule: `src/ai/driverRules.test.ts` (rules, obstacles, curves, losing the line, `setSpeedCap` keeps the route, and a policy without rules), `src/pursuit/chaseAim.test.ts` (aim point behind the player), `src/pursuit/bustNotice.test.ts` (text, sink, and the real garage service), `src/garage/bustFine.test.ts` (fine rule, rounding, and bounds), `src/engine/bustReset.test.ts` (spawn reset, one count per bust, and the stub pursuit), and `src/pursuit/pursuitController.test.ts` (the existing busted capture, plus `bustCount` 1 and the one-shot flag).
-
-Verified in a browser: the bust capture, the fine, the toast, and the reset to the spawn (`bust_check.py`, 9 of 9). The camera on the bust reset: `browser-output/part7/bust_camera.py`, 9 of 9. The camera jumps once, at the reset, and stays 7.5 m behind the car; it does not sweep (log not kept). Not verified: the chase feel at the new speed caps, which needs a person to drive it.
 
 ## 21. Garage, vehicle economy, upgrades, and customization (Part 8)
 
@@ -1609,10 +1558,6 @@ vehicle state and never write to it. Built:
   evening, night) blend over `TIME_OF_DAY_TRANSITION_SECONDS` (6 s), frame-rate independent.
 - Weather: clear and rain. Rain is a bounded, world-anchored line field (`RainField`). Asphalt roughness follows wetness
   (dry 0.9, wet 0.4) through a registry (`surfaceRegistry`), and roads register their asphalt once.
-- Division 2 lead (cliffhanger): Division 1 has an optional `lead` field (`careerCatalogue.ts`). When every open division is complete, the career hub shows it (`completedDivisionLead`, `CareerHub.tsx`), ending with "Division 2: Urban Syndicate is next." Division 2 is now built (see the Division 2 entry). Tested in `careerCatalogue.test.ts`.
-- Career prompt: while the career has not started, the game shows "Press C to start career mode" at the top centre (`src/ui/CareerPrompt.tsx`). It hides while the career hub is open, once the career has started, or after the player closes it (for the session). Its rule is `careerPromptVisible` (`careerPrompt.test.ts`, 4 tests). Checked in the game page: the prompt shows with no career, C opens the hub and hides it.
-- Home-to-game handoff (in-page, no page break): ENTER GAME swings the hero camera to the back view over 3 s (`handoffMoveSeconds`; a full 360° if it is already there, `cameraMove.ts`). The game mounts behind the page. A translucent loading page then holds for at least 3 s (`handoffLoadSeconds`) with one bar and tick per real step, plus the game's canvas. The game is revealed once the steps, the canvas, and the hold are done (`entryTiming.ts`, `EternixPrototype.tsx`, `CanvasProbe.tsx`, `GameLayer.tsx`). Leave (the HUD's Leave) reverses it: the loading page shows over the game for 3 s, the camera swings back to the angle the page was left at, and the game is removed 3 s after the return starts. `tools/browser-handoff.py` checks the timings from page-side logs. Known limitations: keyboard input stays live under the veil; from the garage, ENTER GAME only returns to the landing; the 360° turn is unit-tested, not browser-checked.
-- Shared environment clock (home page and game): the time of day and weather change at random every 5 minutes (`ENVIRONMENT_CHANGE_SECONDS` = 300), never repeating the current pair. A fresh start is day and clear (the device clock no longer sets it). The current one is saved in localStorage (`street-racer.environment.v1`), so the two pages match. Pages pick up each other's change at once through the `storage` event (`environmentFromStorageEvent`), and the clock adopts the stored record after its own write, so the pages converge even when two pages roll in the same interval. The home stage exposes `data-environment` for the checks. `tools/browser-environment-sync.py` passed 5 of 5 (software GL runs at about 1 fps here, so the sync took up to 7 s). Rules in `src/environment/environmentModel.ts`, clock in `src/state/environmentClock.ts`, shared blend in `src/render/liveLighting.ts`. The N and M keys still change it by hand until the next minute change.
 - Tire smoke: a pooled `InstancedMesh` (`TireSmokeField`), emitted only from real lateral slip, handbrake, or wheelspin
   under throttle. A stopped car emits nothing.
 - Audio: WebAudio synthesis only (no audio files). One graph, five loops, one-shot cues. Engine, tyre noise, rain, and
@@ -2087,12 +2032,12 @@ Display names are new; ids are the stable keys. Two ids do not match their names
 
 ## 26. Career expansion: Division 1 (this phase)
 
-Scope and decisions are in `CAREER_EXPANSION_PLAN.md`. This section records what is built and verified. Divisions 3 to 5 are planned only; Division 2 is built.
+Scope and decisions are in `CAREER_EXPANSION_PLAN.md`. This section records what is built and verified. Divisions 2 to 5 are planned only.
 
 ### 26.1 Status
 
 - **Built and playable:** Division 1, Street Origins. Four races plus one rival challenge, the Street Origins Cup, the division completion reward, best times, and the police escape milestone.
-- **Planned, not built:** Divisions 3 to 5 (names, intros and requirement text only; no events, no rivals). The hub shows them as "Not in this build".
+- **Planned, not built:** Divisions 2 to 5 (names, intros and requirement text only; no events, no rivals). The hub shows them as "Not in this build".
 - **Not built:** the 15 to 20 rival ladder (the career has the four original rivals: Mara Quill, Teo Varga, Juno Ashdown, Kai Mensah), the five rival crews, high-speed runs, drift challenges, survival or endurance, a police event beyond the escape milestone, vehicle-tier reward gating, and chunk preloading.
 - **Full career completion is not claimed.** Only Division 1 has content.
 
@@ -2626,21 +2571,3 @@ Verification (this release):
   second after blur, which the throttle ramp and headless lag can explain; it is not separately proven. Real-GPU frame rate
   is not measured.
 - Not committed: the Part 3 `HEAD` does not contain most of the game. Commit before the first push.
-
-### Division 2: Urban Syndicate (built)
-
-- **Opens** after Division 1: the first event needs Mara Quill beaten and 120 reputation. Events run in order: Warehouse Circuit (two-lap circuit), Seam Run (sprint on the Seam route), Tight Corners (checkpoint run, 140 s limit), then the Ren Adair challenge.
-- **Traffic on the route.** The race definition has an optional `trafficOnRoute` flag (`raceTypes.ts`). When it is set, the race clears traffic from the grid at the start but keeps the traffic spawner running, so cars drive on the route. Every other race still holds the spawner, as before. Tested in `raceController.test.ts`.
-- **Syndicate Cup:** the three races before Ren Adair, scored by place. Finishing all three wins it (40 reputation, 600 credits).
-- **Champion: Ren Adair** (new rival). Ladder position 1, the top of the board. The ladder is renumbered: Kai 2, Juno 3, Teo 4, Mara 5. The beating order is still bottom up, so Ren is beaten last. Defeating Ren completes the division: 80 reputation, 900 credits, paid once.
-- **Lead:** Division 2 has a lead into Division 3 (Highway Collective), shown in the hub after Division 2 completes.
-- **Not browser-checked.** The rules are covered by unit tests (career and race, 303 tests). No playthrough was run, and the traffic behaviour on the route has not been driven.
-
-### Night lights (game)
-
-- **One night level, every frame.** `Environment.tsx` (game), `HeroEnvironment.tsx` (home) and `ShowroomStage.tsx` (garage) each derive a level (0 = day, 1 = full night) from the time of day's `lampMultiplier` (`lampLevelFor`, `nightLights.ts`). They read the same store, so they agree. The presets already described lamps as lit only after dusk; this wires that to the renderer. Evening is partly on.
-- **Street lamps.** Lamp heads are their own instanced layer (`CityScenery.tsx`, `cityInstances.ts`), so their glow can change without touching other boxes. Each lamp also has a flat light pool on the ground, additive and hidden by day.
-- **Headlights.** Every car's headlight material follows the level (`VehicleVisual.tsx`, `trafficModel.ts`). The player's car also has two shadowless spotlights (`HeadlightRig.tsx`), always mounted and off by day, so the number of lights never changes during play.
-- **Not done.** Lamps are not real point lights. Only the player's car has real light. The lamp light is an emissive head plus a ground pool, which is cheap. Intensities are estimates: they have not been checked in a browser, because verification was cut.
-- **Tests.** `nightLights.test.ts` covers the level rules and the registry. `cityScenery.test.ts` counts the new lamp instances.
-

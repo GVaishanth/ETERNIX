@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCityNetwork } from '../world/city/cityNetwork';
+import { buildLoopCityNetwork } from '../world/city/cityNetwork';
 import { buildLaneGraph } from '../traffic/laneGraph';
 import { buildRaceRoute, formatRouteIssues } from './raceRoute';
 import { CIRCUIT_BLOCK } from './raceEvents';
@@ -10,7 +10,7 @@ import type { RaceEventDefinition } from './raceTypes';
  * count, the gates per lap, the lap-closing flag, and the refusal of invalid circuits. Automated.
  */
 
-const graph = buildLaneGraph(buildCityNetwork());
+const graph = buildLaneGraph(buildLoopCityNetwork());
 
 describe('block circuit route', () => {
   const result = buildRaceRoute(CIRCUIT_BLOCK, graph);
@@ -25,7 +25,7 @@ describe('block circuit route', () => {
   it('is a closed cycle: it wraps, and every lane leads to the next lane on the route', () => {
     if (!route) throw new Error('no route');
     expect(route.cyclic).toBe(true);
-    expect(route.laneIds.length).toBe(12);
+    expect(route.laneIds.length).toBe(32); // one lap: 16 streets and the 16 junctions between them
     for (let i = 0; i < route.laneIds.length; i += 1) {
       const here = route.laneIds[i]!;
       const next = route.laneIds[(i + 1) % route.laneIds.length]!;

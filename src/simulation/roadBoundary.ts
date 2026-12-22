@@ -5,6 +5,7 @@ import type { VehicleConfig } from '../config/vehicleConfig';
 import type { RoadNetwork, RoadSegment } from '../world/roadTypes';
 import { WORLD_STREAMING_CONFIG } from '../config/worldStreamingConfig';
 import { wrapToBase } from '../world/wrap/worldWrap';
+import { LAUNCH_FLIGHT_ZONE_METERS, LAUNCH_LIP_EAST_ID, LAUNCH_LIP_ID } from '../world/city/launchLip';
 
 /*
  * Arcade road boundary (Part 3). Custom code, no physics engine.
@@ -46,6 +47,11 @@ interface BoxShape {
   maxX: number;
   minZ: number;
   maxZ: number;
+  /** Height range of the surface this shape is, metres. A car only meets a shape at its own level (see signedDistance). */
+  minY: number;
+  maxY: number;
+  /** Height along a sloped street, from its centreline. Null when the surface is one height (see shapeAtLevel). */
+  profile: readonly HeightSample[] | null;
 }
 
 interface ArcShape {
@@ -67,6 +73,18 @@ interface ArcShape {
   maxX: number;
   minZ: number;
   maxZ: number;
+  /** Height range of the surface this shape is, metres. */
+  minY: number;
+  maxY: number;
+  /** Height along a sloped street, from its centreline. Null when the surface is one height (see shapeAtLevel). */
+  profile: readonly HeightSample[] | null;
+}
+
+/** A centreline sample in plan with its height. */
+export interface HeightSample {
+  readonly x: number;
+  readonly z: number;
+  readonly y: number;
 }
 
 export type BoundaryShape = BoxShape | ArcShape;
@@ -86,6 +104,23 @@ export interface RoadBoundary {
   periodMeters: number | null;
   /** Segments whose surface is dirt. A car on one of them is stepped with the dirt penalty (surfaceModel.ts). */
   dirtSegments?: ReadonlySet<string>;
+  /**
+   * Solid side walls of the underground road (the tunnel). A car on the floor that goes beyond a wall's edge is pushed back
+   * to the edge. The walls are checked before the level fallback, so a car in the rock cannot escape to another level.
+   */
+  walls?: readonly WallPiece[];
+}
+/**
+ * One piece of a solid wall: the side of an underground road segment, along x, at the floor. Beyond |z - cz| = halfWidth
+ * the car is outside the road and meets the wall. Only east-west underground segments make walls.
+ */
+export interface WallPiece {
+  segmentId: string;
+  minX: number;
+  maxX: number;
+  cz: number;
+  halfWidth: number;
+  floorY: number;
 }
 
 /**
@@ -183,6 +218,78 @@ function boundsLowerBound(shape: BoundaryShape, x: number, z: number): number {
   return Math.hypot(dx, dz);
 }
 
+/**
+ * A car is on a surface when its height is within this many metres of the surface's height range. It is about a car's
+ * ride height, so a car on a bridge deck does not meet the road under the deck, and a car in a tunnel does not meet the
+ * road on the mountain above it.
+ */
+export const LEVEL_TOLERANCE_METERS = 1;
+/**
+ * When no surface at the car's level lies within this distance, the car is judged against every surface, as it was
+ * before levels. A car that is far from every road at its level (for example, a car that has left the road) is then
+ * pushed back by the nearest road, not by a distance to a road at another level.
+ */
+const LEVEL_FALLBACK_METERS = 5;
+
+/**
+ * True when the shape's surface, at the point (x, z), is within LEVEL_TOLERANCE_METERS of the level. A shape with no
+ * height data matches every level.
+ */
+function shapeAtLevel(shape: BoundaryShape, x: number, z: number, level: number | undefined): boolean {
+  if (level === undefined) return true;
+  if (shape.profile) return Math.abs(heightOnProfile(shape.profile, x, z) - level) <= LEVEL_TOLERANCE_METERS;
+  if (!Number.isFinite(shape.minY)) return true;
+  return Math.abs(shape.minY - level) <= LEVEL_TOLERANCE_METERS;
+}
+
+/** Height of a centreline profile at the point nearest to (x, z), interpolated along the nearest sample segment. */
+function heightOnProfile(profile: readonly HeightSample[], x: number, z: number): number {
+  const first = profile[0];
+  if (!first) return 0;
+  if (profile.length === 1) return first.y;
+  let bestDistanceSquared = Infinity;
+  let bestY = first.y;
+  for (let k = 1; k < profile.length; k += 1) {
+    const a = profile[k - 1];
+    const b = profile[k];
+    if (!a || !b) continue;
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const lengthSquared = abx * abx + abz * abz;
+    const t = lengthSquared > 0 ? Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / lengthSquared)) : 0;
+    const px = a.x + abx * t - x;
+    const pz = a.z + abz * t - z;
+    const distanceSquared = px * px + pz * pz;
+    if (distanceSquared < bestDistanceSquared) {
+      bestDistanceSquared = distanceSquared;
+      bestY = a.y + (b.y - a.y) * t;
+    }
+  }
+  return bestY;
+}
+
+/**
+ * Height data of a segment's surface: its height range, and for a sloped street its centreline profile. A junction pad
+ * is one height, its centre's. A segment with no height data matches every level (its range is unbounded).
+ */
+function segmentHeights(segment: RoadSegment): { minY: number; maxY: number; profile: HeightSample[] | null } {
+  if (segment.junction) {
+    const y = segment.junction.centre.y;
+    return { minY: y, maxY: y, profile: null };
+  }
+  const points = segment.centerline?.points ?? [];
+  if (points.length === 0) return { minY: -Infinity, maxY: Infinity, profile: null };
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const point of points) {
+    minY = Math.min(minY, point.y);
+    maxY = Math.max(maxY, point.y);
+  }
+  // A level street keeps no profile: its one height is exact everywhere along it.
+  if (maxY - minY < 1e-9) return { minY, maxY, profile: null };
+  return { minY, maxY, profile: points.map((point) => ({ x: point.x, z: point.z, y: point.y })) };
+}
+
 function boxShapeFromSegment(segment: RoadSegment, heading: number, centre: { x: number; z: number }, halfAlong: number, halfAcross: number): BoxShape {
   const forward = forwardFromYaw(heading);
   const right = rightFromYaw(heading);
@@ -200,10 +307,26 @@ function boxShapeFromSegment(segment: RoadSegment, heading: number, centre: { x:
     maxX: centre.x + ex,
     minZ: centre.z - ez,
     maxZ: centre.z + ez,
+    ...segmentHeights(segment),
   };
 }
 
 /** Builds the boundary shapes for every segment of a network. Deterministic, pure. */
+/** Height limit of the flight zone: unbounded in practice, so a car in the air at any level is inside it. Metres. */
+const FLIGHT_ZONE_LEVEL_METERS = 1000;
+
+/**
+ * The flight zone past a launch lip's far end: a box the same width as the lip, with no height limit, so a car that has
+ * driven off the lip is still inside the drivable region while it is in the air.
+ */
+function flightZoneShape(segment: RoadSegment, end: { x: number; z: number }, heading: number, halfWidth: number): BoxShape {
+  const forward = forwardFromYaw(heading);
+  const halfAlong = LAUNCH_FLIGHT_ZONE_METERS / 2;
+  const centre = { x: end.x + forward.x * halfAlong, z: end.z + forward.z * halfAlong };
+  const shape = boxShapeFromSegment(segment, heading, centre, halfAlong, halfWidth);
+  return { ...shape, minY: -FLIGHT_ZONE_LEVEL_METERS, maxY: FLIGHT_ZONE_LEVEL_METERS };
+}
+
 export function buildRoadBoundary(network: RoadNetwork): RoadBoundary {
   const shapes: BoundaryShape[] = [];
   for (const segment of network.segments) {
@@ -219,10 +342,13 @@ export function buildRoadBoundary(network: RoadNetwork): RoadBoundary {
       const length = Math.hypot(end.position.x - start.position.x, end.position.z - start.position.z);
       const centre = { x: (start.position.x + end.position.x) / 2, z: (start.position.z + end.position.z) / 2 };
       shapes.push(boxShapeFromSegment(segment, heading, centre, length / 2, halfWidth));
+      if (segment.id === LAUNCH_LIP_ID || segment.id === LAUNCH_LIP_EAST_ID) shapes.push(flightZoneShape(segment, end.position, heading, halfWidth));
     } else if (segment.kind === 'arc' && segment.arc) {
       shapes.push(arcShapeFromSegment(segment, segment.arc.centre.x, segment.arc.centre.z, segment.arc.radiusMeters, segment.arc.turnRadians, halfWidth));
     }
   }
+
+  const walls = wallsForUnderground(network);
 
   let minX = Infinity;
   let maxX = -Infinity;
@@ -243,7 +369,78 @@ export function buildRoadBoundary(network: RoadNetwork): RoadBoundary {
     grid: buildBoundaryGrid(shapes, WORLD_STREAMING_CONFIG.boundaryIndexCellMeters),
     periodMeters: network.periodMeters ?? null,
     dirtSegments: new Set(network.segments.filter((segment) => segment.surface === 'dirt').map((segment) => segment.id)),
+    walls,
   };
+}
+
+/**
+ * Walls for the underground road. Each underground east-west straight or junction pad gives one piece along its x-span,
+ * on both sides of its road. Other segments (the cross streets over the tunnel, which are on the mountain) make no wall.
+ */
+function wallsForUnderground(network: RoadNetwork): WallPiece[] {
+  const walls: WallPiece[] = [];
+  for (const segment of network.segments) {
+    if (!segment.underground) continue;
+    const halfWidth = segment.boundaryHalfWidthMeters;
+    if (segment.kind === 'junction' && segment.junction) {
+      const c = segment.junction.centre;
+      walls.push({ segmentId: segment.id, minX: c.x - halfWidth, maxX: c.x + halfWidth, cz: c.z, halfWidth, floorY: c.y });
+    } else if (segment.kind === 'straight') {
+      const start = segment.ports.find((port) => port.id === 'start');
+      const end = segment.ports.find((port) => port.id === 'end');
+      if (!start || !end) continue;
+      // Only an east-west run is a wall: its sides are the lines z = cz +- halfWidth.
+      if (Math.abs(end.position.z - start.position.z) > 1e-6) continue;
+      const heights = segmentHeights(segment);
+      walls.push({
+        segmentId: segment.id,
+        minX: Math.min(start.position.x, end.position.x),
+        maxX: Math.max(start.position.x, end.position.x),
+        cz: start.position.z,
+        halfWidth,
+        floorY: heights.minY,
+      });
+    }
+  }
+  return walls;
+}
+
+/** How far beyond a wall's edge the wall still acts. A little more than the level fallback reach, so the bore's rock is covered. */
+const WALL_REACH_METERS = LEVEL_FALLBACK_METERS + 1;
+
+/**
+ * Wall distance for a car at `level`: the distance outside the nearest wall piece it is beyond, or null when it is inside
+ * the walls (or no wall applies). Torus worlds test the nearest image of each piece, as signedDistanceAt does.
+ */
+function wallDistance(boundary: RoadBoundary, x: number, z: number, level: number): SignedDistanceResult | null {
+  const walls = boundary.walls;
+  if (!walls || walls.length === 0) return null;
+  const period = boundary.periodMeters;
+  const bx = period === null ? x : wrapToBase(x, period);
+  const bz = period === null ? z : wrapToBase(z, period);
+  const offsets = period === null ? [0] : TORUS_OFFSETS;
+  let best: SignedDistanceResult | null = null;
+  for (const wall of walls) {
+    if (Math.abs(level - wall.floorY) > LEVEL_TOLERANCE_METERS) continue;
+    // The piece applies when some x-image of the point lies in its span. Its z distance is taken to the nearest z-image,
+    // so a far image of the wall never counts as the wall the car is beyond.
+    let inSpan = false;
+    for (const ox of offsets) {
+      const px = bx + (period === null ? 0 : ox * period);
+      if (px >= wall.minX && px <= wall.maxX) inSpan = true;
+    }
+    if (!inSpan) continue;
+    let dz = Infinity;
+    for (const oz of offsets) {
+      const pz = bz + (period === null ? 0 : oz * period);
+      dz = Math.min(dz, Math.abs(pz - wall.cz));
+    }
+    const outside = dz - wall.halfWidth;
+    // The wall is a band just beside the road, not the whole line: beyond WALL_REACH_METERS the car is far from the bore
+    // and the ordinary rules apply (the same line of cars on the highway must not be pulled to the tunnel).
+    if (outside > 0 && outside <= WALL_REACH_METERS && (!best || outside < best.distance)) best = { distance: outside, segmentId: wall.segmentId };
+  }
+  return best;
 }
 
 function arcShapeFromSegment(segment: RoadSegment, cx: number, cz: number, radius: number, turnRadians: number, halfWidth: number): ArcShape {
@@ -289,15 +486,17 @@ function arcShapeFromSegment(segment: RoadSegment, cx: number, cz: number, radiu
     maxX: Math.max(...xs),
     minZ: Math.min(...zs),
     maxZ: Math.max(...zs),
+    ...segmentHeights(segment),
   };
 }
 
 /** Signed distance to the drivable region, and the id of the nearest segment. Negative inside. */
 /** Reference implementation: scans every shape. Kept for tests and as the fallback outside the grid. */
-export function signedDistanceReference(boundary: RoadBoundary, x: number, z: number): SignedDistanceResult {
+export function signedDistanceReference(boundary: RoadBoundary, x: number, z: number, level?: number): SignedDistanceResult {
   let best = Infinity;
   let bestId: string | null = null;
   for (const shape of boundary.shapes) {
+    if (!shapeAtLevel(shape, x, z, level)) continue;
     // A shape's distance is at least its bounding-box distance, so it cannot beat `best` if that bound already does not.
     if (boundsLowerBound(shape, x, z) >= best) continue;
     const d = shapeSignedDistance(shape, x, z);
@@ -346,13 +545,28 @@ export function buildBoundaryGrid(shapes: readonly BoundaryShape[], cellMeters: 
  * away from the query point, so its distance is at least r * cell. The search stops as soon as the best distance found
  * is below that bound. Ties go to the lowest shape index, as in the reference scan, so the result is identical.
  */
-export function signedDistance(boundary: RoadBoundary, x: number, z: number): SignedDistanceResult {
+/**
+ * Signed distance to the drivable region, seen at a height. With `level` (the car's height, metres), only the surfaces
+ * within LEVEL_TOLERANCE_METERS of that height count, so a road above or below does not make the car's footprint
+ * inside. With no level, every surface counts, as before. If no surface at the car's level is within
+ * LEVEL_FALLBACK_METERS, the answer is the level-blind one.
+ */
+export function signedDistance(boundary: RoadBoundary, x: number, z: number, level?: number): SignedDistanceResult {
+  if (level === undefined) return signedDistanceAt(boundary, x, z, undefined);
+  const wall = wallDistance(boundary, x, z, level);
+  if (wall) return wall;
+  const atLevel = signedDistanceAt(boundary, x, z, level);
+  if (atLevel.distance <= LEVEL_FALLBACK_METERS) return atLevel;
+  return signedDistanceAt(boundary, x, z, undefined);
+}
+
+function signedDistanceAt(boundary: RoadBoundary, x: number, z: number, level: number | undefined): SignedDistanceResult {
   const period = boundary.periodMeters;
-  if (period === null) return baseSignedDistance(boundary, x, z);
+  if (period === null) return baseSignedDistance(boundary, x, z, level);
   // Torus: the base domain is [origin, origin + period), aligned to the lattice. The nearest image of each shape is tested near each seam.
   const bx = wrapToBase(x, period);
   const bz = wrapToBase(z, period);
-  let best = baseSignedDistance(boundary, bx, bz);
+  let best = baseSignedDistance(boundary, bx, bz, level);
   for (const ox of TORUS_OFFSETS) {
     for (const oz of TORUS_OFFSETS) {
       if (ox === 0 && oz === 0) continue;
@@ -361,7 +575,7 @@ export function signedDistance(boundary: RoadBoundary, x: number, z: number): Si
       // The image point lies outside the shapes' bounds by more than the reach, so every shape is farther than the best.
       if (px < boundary.minX - TORUS_REACH_METERS || px > boundary.maxX + TORUS_REACH_METERS) continue;
       if (pz < boundary.minZ - TORUS_REACH_METERS || pz > boundary.maxZ + TORUS_REACH_METERS) continue;
-      const candidate = baseSignedDistance(boundary, px, pz);
+      const candidate = baseSignedDistance(boundary, px, pz, level);
       if (candidate.distance < best.distance) best = candidate;
     }
   }
@@ -369,13 +583,13 @@ export function signedDistance(boundary: RoadBoundary, x: number, z: number): Si
 }
 
 /** Signed distance to the nearest shape on the unwrapped plane. Used directly by finite worlds. */
-function baseSignedDistance(boundary: RoadBoundary, x: number, z: number): SignedDistanceResult {
+function baseSignedDistance(boundary: RoadBoundary, x: number, z: number, level: number | undefined): SignedDistanceResult {
   const grid = boundary.grid;
-  if (!grid) return signedDistanceReference(boundary, x, z);
+  if (!grid) return signedDistanceReference(boundary, x, z, level);
   const gx = Math.floor((x - grid.originX) / grid.cellMeters);
   const gz = Math.floor((z - grid.originZ) / grid.cellMeters);
   // Outside the grid the reference scan is used. Road shapes are inside it, so this path is rare.
-  if (gx < 0 || gz < 0 || gx >= grid.cols || gz >= grid.rows) return signedDistanceReference(boundary, x, z);
+  if (gx < 0 || gz < 0 || gx >= grid.cols || gz >= grid.rows) return signedDistanceReference(boundary, x, z, level);
 
   grid.generation = grid.generation >= 0xfffffff0 ? 1 : grid.generation + 1;
   const generation = grid.generation;
@@ -396,6 +610,7 @@ function baseSignedDistance(boundary: RoadBoundary, x: number, z: number): Signe
           grid.stamp[index] = generation;
           const shape = boundary.shapes[index];
           if (!shape) continue;
+          if (!shapeAtLevel(shape, x, z, level)) continue;
           if (boundsLowerBound(shape, x, z) > best) continue;
           const d = shapeSignedDistance(shape, x, z);
           if (d < best || (d === best && index < bestIndex)) {
@@ -412,10 +627,10 @@ function baseSignedDistance(boundary: RoadBoundary, x: number, z: number): Signe
 }
 
 /** Outward unit normal of the boundary at (x, z), from the numeric gradient of the signed distance. */
-export function normalAt(boundary: RoadBoundary, x: number, z: number): { x: number; z: number } {
+export function normalAt(boundary: RoadBoundary, x: number, z: number, level?: number): { x: number; z: number } {
   const e = GRADIENT_EPSILON_METERS;
-  const gx = signedDistance(boundary, x + e, z).distance - signedDistance(boundary, x - e, z).distance;
-  const gz = signedDistance(boundary, x, z + e).distance - signedDistance(boundary, x, z - e).distance;
+  const gx = signedDistance(boundary, x + e, z, level).distance - signedDistance(boundary, x - e, z, level).distance;
+  const gz = signedDistance(boundary, x, z + e, level).distance - signedDistance(boundary, x, z - e, level).distance;
   const length = Math.hypot(gx, gz);
   if (!(length > 1e-9)) return { x: 0, z: 0 };
   return { x: gx / length, z: gz / length };
@@ -474,6 +689,8 @@ export function constrainVehicleToRoad(state: VehicleState, boundary: RoadBounda
 
   let x = state.position.x;
   let z = state.position.z;
+  // The car's height picks the surfaces it meets. A road above or below at another height does not count.
+  const level = state.position.y;
   let contact = false;
   let maxPenetration = 0;
   let contactNormal: { x: number; z: number } | null = null;
@@ -483,7 +700,7 @@ export function constrainVehicleToRoad(state: VehicleState, boundary: RoadBounda
     let worstDistance = 0;
     let worstCorner: { x: number; z: number } | null = null;
     for (const corner of corners) {
-      const d = signedDistance(boundary, corner.x, corner.z).distance;
+      const d = signedDistance(boundary, corner.x, corner.z, level).distance;
       if (d > worstDistance) {
         worstDistance = d;
         worstCorner = corner;
@@ -491,7 +708,7 @@ export function constrainVehicleToRoad(state: VehicleState, boundary: RoadBounda
     }
     if (!worstCorner || worstDistance <= 0) break;
 
-    const n = normalAt(boundary, worstCorner.x, worstCorner.z);
+    const n = normalAt(boundary, worstCorner.x, worstCorner.z, level);
     if (iteration === 0) {
       contact = true;
       maxPenetration = worstDistance;
@@ -504,7 +721,7 @@ export function constrainVehicleToRoad(state: VehicleState, boundary: RoadBounda
   }
 
   if (!contact) {
-    const nearest = signedDistance(boundary, x, z).segmentId;
+    const nearest = signedDistance(boundary, x, z, level).segmentId;
     return { state, contact: false, segmentId: nearest, maxPenetrationMeters: 0 };
   }
 
@@ -524,7 +741,7 @@ export function constrainVehicleToRoad(state: VehicleState, boundary: RoadBounda
 
   const speed = vx * forward.x + vz * forward.z;
   const lateralSpeed = vx * right.x + vz * right.z;
-  const nearest = signedDistance(boundary, x, z).segmentId;
+  const nearest = signedDistance(boundary, x, z, level).segmentId;
 
   return {
     state: {

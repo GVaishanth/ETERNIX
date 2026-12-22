@@ -12,6 +12,8 @@ export interface PlayerPose {
   z: number;
   yaw: number;
   speed: number;
+  /** Height of the car, metres. Optional: without it the car is taken to be on the level of every car. */
+  y?: number;
 }
 
 /** Player footprint, from the vehicle config. Used for spawn checks and contacts against the player. */

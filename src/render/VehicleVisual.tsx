@@ -1,9 +1,9 @@
 import { forwardRef, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import type { BufferGeometry, Group, MeshStandardMaterial } from 'three';
+import { SphereGeometry, type BufferGeometry, type Group, type MeshStandardMaterial } from 'three';
 import type { VehicleConfig } from '../config/vehicleConfig';
 import type { Vec3 } from '../core/types';
 import type { VehicleDesignProfile, RimStyle } from '../vehicles/designProfile';
-import { bodyPivotPosition, buildVehicleLayout, type VehiclePart, type VehiclePartRole, type LoftPart, type WheelPart } from './vehicleLayout';
+import { bodyPivotPosition, buildVehicleLayout, type VehiclePart, type VehiclePartRole, type LoftPart, type LensPart, type WheelPart } from './vehicleLayout';
 import { loftToGeometry } from './vehicleModel/loftGeometry';
 import { HEADLIGHT_EMISSIVE, headlightEmissive, registerNightLight } from './nightLights';
 
@@ -59,12 +59,14 @@ export const VehicleVisual = forwardRef<Group, VehicleVisualProps>(function Vehi
   const pivot = useMemo(() => bodyPivotPosition(config), [config]);
   const bodyParts = layout.parts.filter((part) => part.kind !== 'wheel');
   const wheelParts = layout.parts.filter((part): part is WheelPart => part.kind === 'wheel');
+  const lensGeometry = useMemo(() => new SphereGeometry(1, 16, 10), []);
+  useEffect(() => () => lensGeometry.dispose(), [lensGeometry]);
 
   return (
     <group ref={ref} name="PlayerVehicle">
       <group name="BodyPivot" position={[pivot.x, pivot.y, pivot.z]}>
         {bodyParts.map((part, index) => (
-          <VehiclePartMesh key={`${part.name}-${index}`} part={part} pivot={pivot} paintColor={paintColor} accent={design.accent} />
+          <VehiclePartMesh key={`${part.name}-${index}`} part={part} pivot={pivot} paintColor={paintColor} accent={design.accent} lensGeometry={lensGeometry} />
         ))}
       </group>
       {wheelParts.map((part) => (
@@ -122,14 +124,17 @@ function VehiclePartMesh({
   pivot,
   paintColor,
   accent,
+  lensGeometry,
 }: {
   part: Exclude<VehiclePart, WheelPart>;
   pivot: Vec3;
   paintColor: string | null;
   accent: string;
+  lensGeometry: BufferGeometry;
 }) {
   if (part.kind === 'loft') return <LoftPartMesh part={part} pivot={pivot} paintColor={paintColor} />;
   const local: [number, number, number] = [part.center.x - pivot.x, part.center.y - pivot.y, part.center.z - pivot.z];
+  if (part.kind === 'lens') return <LensPartMesh part={part} local={local} geometry={lensGeometry} paintColor={paintColor} accent={accent} />;
 
   if (part.kind === 'box') {
     return (
@@ -153,6 +158,27 @@ function VehiclePartMesh({
   return (
     <mesh name={part.name} position={local} rotation={[0, Math.PI / 2, 0]}>
       <torusGeometry args={[part.radius, part.tube, 8, 24, Math.PI]} />
+      {roleMaterial(part.role, paintColor, accent)}
+    </mesh>
+  );
+}
+
+/** A rounded solid: the shared unit sphere, scaled to the part's radii. Lights and bumper trims use it. */
+function LensPartMesh({
+  part,
+  local,
+  geometry,
+  paintColor,
+  accent,
+}: {
+  part: LensPart;
+  local: [number, number, number];
+  geometry: BufferGeometry;
+  paintColor: string | null;
+  accent: string;
+}) {
+  return (
+    <mesh name={part.name} geometry={geometry} position={local} rotation={[0, part.rotationY, 0]} scale={[part.radii.x, part.radii.y, part.radii.z]}>
       {roleMaterial(part.role, paintColor, accent)}
     </mesh>
   );

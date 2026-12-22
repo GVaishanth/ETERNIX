@@ -3,9 +3,10 @@ import { PURSUIT_CONFIG } from '../config/pursuitConfig';
 import { lockedDriveInput, startRamLockout, tickRamLockout } from './ramLockout';
 import { POLICE_CONTACT_KINDS, OpponentSystem, type OpponentSpec } from '../ai/aiOpponents';
 import type { PursuitStepHost } from '../engine/gameSimulation';
-import type { GroundBox } from '../simulation/obb';
+import { groundBoxOverlap, type GroundBox } from '../simulation/obb';
 import type { RoadBoundary } from '../simulation/roadBoundary';
 import { laneSample, successorOf, type LaneGraph } from '../traffic/laneGraph';
+import { buildSignalJunctions, rolloutSpawnFor, type SignalJunction } from '../traffic/trafficSignals';
 import type { TrafficSystem } from '../traffic/trafficSystem';
 import { boxAt, chooseDeployment, type DeployCandidate, type DeployFootprint, type DeployRules } from './deployment';
 import { LaneRouter, type LaneHit } from './policeRouting';
@@ -186,6 +187,14 @@ export class PursuitController implements PursuitStepHost {
   private captureSeconds = 0;
   private lastContactStep = -1;
   private witnessId: number | null = null;
+  /** The junction whose platform the next chase unit rolls out of, or null. Set by a witnessed signal offence. */
+  private rolloutJunctionId: string | null = null;
+  /** The main junctions of the lane graph, built on first use. */
+  private signalJunctions: SignalJunction[] | null = null;
+  /** True while a parked police car sees the player (set by the signals each step). */
+  private parkedSight = false;
+  /** The AI car being chased (its pose, set each step), or null while the pursuit is for the player. */
+  private offender: { x: number; z: number; yaw: number; speed: number } | null = null;
   private lastJudged: OffenceKind | null = null;
   private judgedCount = 0;
   private patrolRespawnSeconds = 0;
@@ -266,6 +275,26 @@ export class PursuitController implements PursuitStepHost {
     return this.isRaceBusy();
   }
 
+  /**
+   * An offence seen by a fixed witness outside the patrol pool (a police car parked at a junction). The witness is
+   * not a pursuit unit, so no patrol has to see the player. A race still freezes the pursuit.
+   */
+  reportSeenOffence(kind: OffenceKind, junctionId?: string): OffenceResult | 'ignored' {
+    if (this.isRaceBusy()) return 'ignored';
+    this.witnessId = null;
+    // The unit that answers this offence rolls out of the witnessing junction's platform (see rolloutCandidate).
+    if (junctionId !== undefined) this.rolloutJunctionId = junctionId;
+    return this.session.reportOffence(kind);
+  }
+
+  /**
+   * Whether a parked police car can see the player now. The session holds its detection while this is true, as it does
+   * while a patrol sees the player.
+   */
+  setParkedSight(inView: boolean): void {
+    this.parkedSight = inView;
+  }
+
   /** The trigger interface for other systems: reports an offence. It counts only if a patrol sees the player now. */
   reportOffence(kind: OffenceKind): OffenceResult | 'unwitnessed' {
     // A race freezes the pursuit, so an offence reported during a race is refused: racing never starts a pursuit.
@@ -294,13 +323,34 @@ export class PursuitController implements PursuitStepHost {
     return lockedDriveInput();
   }
 
+  /**
+   * The AI car the pursuit is chasing for an offence, or null for the player. Set by the simulation each step while the
+   * car is the offender; cleared when the session ends.
+   */
+  setOffender(pose: { x: number; z: number; yaw: number; speed: number } | null): void {
+    this.offender = pose;
+  }
+
+  /** True while the pursuit is chasing an AI car rather than the player. */
+  get chasingOffender(): boolean {
+    return this.offender !== null;
+  }
+
   /** One fixed step, after the player and the police have moved. */
   afterStep(state: VehicleState, dtSeconds: number): void {
     this.ramLockoutSeconds = tickRamLockout(this.ramLockoutSeconds, dtSeconds);
     this.ramCooldownSeconds = tickRamLockout(this.ramCooldownSeconds, dtSeconds);
     this.suspendedNow = this.isRaceBusy();
     if (this.suspendedNow) return;
-    this.player = { x: state.position.x, z: state.position.z, yaw: state.yaw, speed: state.speed };
+    // The pursuit's target is the player, or the AI car being chased for an offence (setOffender). Routing, sight, and
+    // capture all follow the target.
+    const own = { x: state.position.x, z: state.position.z, yaw: state.yaw, speed: state.speed };
+    if (this.offender !== null && this.session.currentState !== 'INACTIVE') {
+      this.player = this.offender;
+    } else {
+      this.offender = null;
+      this.player = own;
+    }
     this.updatePlayerLane(dtSeconds);
     const seenCount = this.perceive();
     this.judgeOffences(dtSeconds);
@@ -325,6 +375,7 @@ export class PursuitController implements PursuitStepHost {
     this.ramLockoutSeconds = 0;
     this.ramCooldownSeconds = 0;
     this.witnessId = null;
+    this.rolloutJunctionId = null;
     this.overSeconds = 0;
     this.captureSeconds = 0;
     this.lastContactStep = this.traffic ? this.traffic.contacts.recent.reduce((max, event) => Math.max(max, event.step), -1) : -1;
@@ -472,6 +523,8 @@ export class PursuitController implements PursuitStepHost {
 
   /** Speeding and collision offences, each judged from a witnessing patrol. Reported to the session once per event. */
   private judgeOffences(dtSeconds: number): void {
+    // While an AI car is the target, the player's own speed is not judged (the car is not the player's).
+    if (this.offender !== null) return;
     const witness = this.findWitness();
     const limit = this.playerLane ? this.graph.lanes[this.playerLane.laneIndex]?.speedLimitMps ?? null : null;
     const over = limit !== null && Math.abs(this.player.speed) > limit * PURSUIT_CONFIG.trigger.speedingFactor;
@@ -518,7 +571,7 @@ export class PursuitController implements PursuitStepHost {
     const captureActive = state === 'PURSUING' || state === 'ESCALATING' || state === 'SEARCHING';
     const slow = Math.abs(this.player.speed) < PURSUIT_CONFIG.capture.playerSpeedMaxMps;
     this.captureSeconds = captureActive && inRange && slow ? this.captureSeconds + dtSeconds : 0;
-    let witnessInView = false;
+    let witnessInView = this.parkedSight;
     if (this.witnessId !== null) {
       const witness = this.police.opponents[this.witnessId];
       witnessInView = witness !== undefined && !witness.retired && this.seen[this.witnessId] === 1;
@@ -578,23 +631,60 @@ export class PursuitController implements PursuitStepHost {
    * pool at a validated spawn. Returns false when neither is possible, and the caller postpones.
    */
   private deployUnit(role: UnitRole): boolean {
+    const idle = this.firstIdle();
+    // A witnessed offence rolls its unit out of the junction's platform first, so the chase starts where the car waits.
+    const rollout = idle !== null ? this.rolloutCandidate() : null;
+    if (idle !== null && rollout !== null) {
+      this.rolloutJunctionId = null;
+      this.placeIdle(idle, rollout, role);
+      return true;
+    }
     const patrol = this.nearestWithRole(['patrol']);
     if (patrol !== null) {
       this.setRole(patrol, role);
       this.session.noteDeployed();
       return true;
     }
-    const idle = this.firstIdle();
     if (idle === null) return false;
     const candidate = this.spawnCandidate();
     if (!candidate) return false;
-    this.police.place(idle, { ...this.specFor(candidate), speedMps: PURSUIT_CONFIG.unit.deploySpeedMps, speedCapMps: this.capFor() });
-    this.units[idle] = emptyUnit(role);
-    this.units[idle]!.capMps = this.capFor();
-    this.police.setObstacleExemption(idle, role === 'patrol' ? null : PLAYER_OBSTACLE_KEY);
+    this.placeIdle(idle, candidate, role);
+    return true;
+  }
+
+  /** Puts an idle unit on the road at a validated candidate, and counts the deployment. */
+  private placeIdle(id: number, candidate: DeployCandidate, role: UnitRole): void {
+    this.police.place(id, { ...this.specFor(candidate), speedMps: PURSUIT_CONFIG.unit.deploySpeedMps, speedCapMps: this.capFor() });
+    this.units[id] = emptyUnit(role);
+    this.units[id]!.capMps = this.capFor();
+    this.police.setObstacleExemption(id, role === 'patrol' ? null : PLAYER_OBSTACLE_KEY);
     this.deployCount += 1;
     this.session.noteDeployed();
-    return true;
+  }
+
+  /**
+   * The roll-out spawn of a witnessed offence: the outbound lane beside the witnessing junction's platform. Unlike the
+   * deployment spawn it ignores the distance band (the offence happens at the junction), but it still never overlaps a
+   * body. Null when no offence is waiting, or the spot is taken now.
+   */
+  private rolloutCandidate(): DeployCandidate | null {
+    const id = this.rolloutJunctionId;
+    if (id === null) return null;
+    if (this.signalJunctions === null) this.signalJunctions = buildSignalJunctions(this.graph);
+    const junction = this.signalJunctions.find((j) => j.id === id);
+    const spawn = junction ? rolloutSpawnFor(this.graph, junction) : null;
+    if (!spawn) return null;
+    const box = this.boxFor(spawn.x, spawn.z, spawn.yaw);
+    const bodies: GroundBox[] = [this.boxFor(baseImage(this.player.x, this.period), baseImage(this.player.z, this.period), this.player.yaw)];
+    for (let unit = 0; unit < this.poolSize; unit += 1) {
+      if (this.police.isActive(unit)) bodies.push(this.police.boxOf(this.police.opponents[unit]!));
+    }
+    if (this.traffic) {
+      for (const obstacle of this.traffic.activeObstacles()) bodies.push(obstacle.box);
+    }
+    if (bodies.some((body) => groundBoxOverlap(box, body).overlapping)) return null;
+    const distance = Math.hypot(imageNear(this.player.x, spawn.x, this.period) - this.player.x, imageNear(this.player.z, spawn.z, this.period) - this.player.z);
+    return { laneId: spawn.laneId, s: spawn.s, x: spawn.x, z: spawn.z, yaw: spawn.yaw, distanceMeters: distance, outOfView: false };
   }
 
   /** A deployment spawn that never overlaps a body, and is never ahead of the player. Null when none is valid now. */

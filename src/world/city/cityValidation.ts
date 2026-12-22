@@ -1,6 +1,6 @@
 import { buildLaneGraph, type LanePath } from '../../traffic/laneGraph';
 import { buildRoadBoundary } from '../../simulation/roadBoundary';
-import { NETWORK_PROFILE } from '../roadBuilders';
+import { HIGHWAY_PROFILE, NETWORK_PROFILE } from '../roadBuilders';
 import type { RoadNetwork, RoadSegment } from '../roadTypes';
 import { MAX_SAMPLE_HEADING_STEP_RAD } from '../roadValidation';
 import { wrapDelta } from '../wrap/worldWrap';
@@ -39,6 +39,19 @@ export interface CityValidationReport {
   laneCount: number;
   /** Lanes that are in the strongly connected class of their lane index. Equal to laneCount when every class is connected. */
   stronglyConnectedLaneCount: number;
+  /**
+   * Lanes on a dead-end spur (a farm's access road, farmLayout.ts): lanes that lead into a terminal port, and the lanes that
+   * start at one. They cannot be on a loop, so the loop check skips them. laneCount = stronglyConnectedLaneCount + this.
+   */
+  deadEndLaneCount: number;
+}
+
+/** True when a lane's exit is a terminal port: an open dead end by design (RoadPort.terminal). */
+function exitsThroughTerminal(exitKey: string, segmentById: Map<string, RoadSegment>): boolean {
+  const separator = exitKey.lastIndexOf(':');
+  const segment = segmentById.get(exitKey.slice(0, separator));
+  const port = segment?.ports.find((candidate) => candidate.id === exitKey.slice(separator + 1));
+  return port?.terminal === true;
 }
 
 /** Successor positions must agree within this distance, metres. */
@@ -60,8 +73,11 @@ function checkSegment(segment: RoadSegment, issues: CityValidationIssue[], bound
   if (segment.lengthMeters < MIN_SEGMENT_LENGTH_M) {
     issues.push({ code: 'zero-length-segment', segmentIds: ids, message: `${segment.id} is ${segment.lengthMeters.toFixed(2)} m long` });
   }
-  const expectedRoad = NETWORK_PROFILE.laneCount * NETWORK_PROFILE.laneWidthMeters;
-  if (!(segment.laneWidthMeters > 0) || !(segment.roadWidthMeters > 0) || Math.abs(segment.roadWidthMeters - segment.laneCount * segment.laneWidthMeters) > 0.01 || Math.abs(segment.roadWidthMeters - expectedRoad) > 0.01) {
+  // A segment has one of the network's two profiles: the city's, or the highway's (more lanes, same lane width).
+  const knownProfile = [NETWORK_PROFILE, HIGHWAY_PROFILE].some(
+    (profile) => profile.laneCount === segment.laneCount && Math.abs(profile.roadWidthMeters - segment.roadWidthMeters) <= 0.01,
+  );
+  if (!(segment.laneWidthMeters > 0) || !(segment.roadWidthMeters > 0) || Math.abs(segment.roadWidthMeters - segment.laneCount * segment.laneWidthMeters) > 0.01 || !knownProfile) {
     issues.push({ code: 'invalid-width', segmentIds: ids, message: `${segment.id} width ${segment.roadWidthMeters} m does not match ${segment.laneCount} lanes of ${segment.laneWidthMeters} m` });
   }
   if (!segment.surface) {
@@ -105,6 +121,53 @@ function checkLane(lane: LanePath, segmentById: Map<string, RoadSegment>, issues
   }
 }
 
+/**
+ * Lanes per direction on each road arm of a junction: the arms that carry connectors. A partner that is a dead-end spur is
+ * excluded. The rule is the lane graph's (laneGraph.ts, lanesOfArm), so the expected connector count matches what it builds.
+ */
+function roadArmLanes(junction: RoadSegment, network: RoadNetwork): number[] {
+  const segmentById = new Map(network.segments.map((segment) => [segment.id, segment] as const));
+  const lanes: number[] = [];
+  for (const port of junction.ports) {
+    const connection = network.connections.find(
+      (candidate) =>
+        (candidate.a.segmentId === junction.id && candidate.a.portId === port.id) ||
+        (candidate.b.segmentId === junction.id && candidate.b.portId === port.id),
+    );
+    if (!connection) continue;
+    const partnerId = connection.a.segmentId === junction.id && connection.a.portId === port.id ? connection.b.segmentId : connection.a.segmentId;
+    const partner = segmentById.get(partnerId);
+    if (!partner || partner.roadType === 'spur') continue;
+    lanes.push(Math.floor(partner.laneCount / 2));
+  }
+  return lanes;
+}
+
+/**
+ * Lane-index classes. Traffic and AI keep their lane index through a junction, except at a merge or split, where the arms have
+ * different lane counts (laneGraph.ts). A merge or split joins the two indices, so they form one class. Returns each
+ * index's class (the smallest index joined to it).
+ */
+export function laneIndexClasses(lanes: readonly LanePath[]): Map<number, number> {
+  const parent = new Map<number, number>();
+  const find = (x: number): number => {
+    const p = parent.get(x) ?? x;
+    if (p === x) return x;
+    const root = find(p);
+    parent.set(x, root);
+    return root;
+  };
+  for (const lane of lanes) {
+    const a = find(lane.laneIndex);
+    const b = find(lane.exitLaneIndex ?? lane.laneIndex);
+    if (a === b) continue;
+    parent.set(Math.max(a, b), Math.min(a, b));
+  }
+  const classes = new Map<number, number>();
+  for (const lane of lanes) classes.set(lane.laneIndex, find(lane.laneIndex));
+  return classes;
+}
+
 export function validateCityNetwork(network: RoadNetwork): CityValidationReport {
   const issues: CityValidationIssue[] = [];
   const seen = new Set<string>();
@@ -119,7 +182,7 @@ export function validateCityNetwork(network: RoadNetwork): CityValidationReport 
 
   // Duplicate ids make the lane graph ambiguous, so the report stops here instead of building one from bad input.
   if (issues.some((issue) => issue.code === 'duplicate-segment-id')) {
-    return { valid: false, issues, segmentCount: network.segments.length, laneCount: 0, stronglyConnectedLaneCount: 0 };
+    return { valid: false, issues, segmentCount: network.segments.length, laneCount: 0, stronglyConnectedLaneCount: 0, deadEndLaneCount: 0 };
   }
 
   const boundary = buildRoadBoundary(network);
@@ -145,8 +208,10 @@ export function validateCityNetwork(network: RoadNetwork): CityValidationReport 
     const end = lane.points[lane.points.length - 1];
     const endHeading = lane.headings[lane.headings.length - 1] ?? 0;
     if (lane.successorIds.length === 0) {
-      // A lane with no successor is only acceptable when it leaves through a terminal port (none exist in the city).
-      issues.push({ code: 'lane-dead-end', segmentIds: [lane.ownerId], message: `${lane.id} has no successor` });
+      // A lane with no successor is only acceptable when it leaves through a terminal port (a farm's access road).
+      if (!exitsThroughTerminal(lane.exitKey, segmentById)) {
+        issues.push({ code: 'lane-dead-end', segmentIds: [lane.ownerId], message: `${lane.id} has no successor` });
+      }
       continue;
     }
     for (const successorId of lane.successorIds) {
@@ -170,12 +235,17 @@ export function validateCityNetwork(network: RoadNetwork): CityValidationReport 
     }
   }
 
-  // Missing connectors: every junction needs n(n-1) entry/exit pairs times lanesPerDirection connectors.
+  // Missing connectors: every ordered pair of road arms gets max(entry lanes, exit lanes) connectors (laneGraph.ts). An arm
+  // onto a dead-end spur gets no connectors, so it is not counted.
   for (const segment of network.segments) {
     if (segment.kind !== 'junction') continue;
-    const n = segment.ports.length;
-    const lanesPerDirection = Math.floor(segment.laneCount / 2);
-    const expected = n * (n - 1) * lanesPerDirection;
+    const arms = roadArmLanes(segment, network);
+    let expected = 0;
+    for (let a = 0; a < arms.length; a += 1) {
+      for (let b = 0; b < arms.length; b += 1) {
+        if (a !== b) expected += Math.max(arms[a] ?? 0, arms[b] ?? 0);
+      }
+    }
     const actual = graph.lanes.filter((lane) => lane.kind === 'connector' && lane.ownerId === segment.id).length;
     if (actual !== expected) {
       issues.push({ code: 'missing-connector', segmentIds: [segment.id], message: `${segment.id} has ${actual} connectors, expected ${expected}` });
@@ -210,18 +280,41 @@ export function validateCityNetwork(network: RoadNetwork): CityValidationReport 
     }
     return visited;
   };
-  const firstByIndex = new Map<number, string>();
+  // Dead-end spurs. A spur is a dead-end branch: a terminal port, the port it is wired to, and the lanes that enter or
+  // leave through those ports. Spur lanes are not on any loop, so the loop check skips them. Every other lane must still be
+  // strongly connected, including the rest of each junction that a spur joins.
+  const spurKeys = new Set<string>();
+  for (const segment of network.segments) {
+    for (const port of segment.ports) {
+      if (port.terminal) spurKeys.add(`${segment.id}:${port.id}`);
+    }
+  }
+  const spurSegments = new Set(network.segments.filter((segment) => segment.ports.some((port) => port.terminal)).map((segment) => segment.id));
+  for (const connection of network.connections) {
+    if (!spurSegments.has(connection.a.segmentId) && !spurSegments.has(connection.b.segmentId)) continue;
+    spurKeys.add(`${connection.a.segmentId}:${connection.a.portId}`);
+    spurKeys.add(`${connection.b.segmentId}:${connection.b.portId}`);
+  }
+  const spur = new Set<string>();
   for (const lane of graph.lanes) {
-    if (!firstByIndex.has(lane.laneIndex)) firstByIndex.set(lane.laneIndex, lane.id);
+    if (spurKeys.has(lane.entryKey) || spurKeys.has(lane.exitKey)) spur.add(lane.id);
+  }
+
+  const classOf = laneIndexClasses(graph.lanes);
+  const classOfLane = (lane: LanePath): number => classOf.get(lane.laneIndex) ?? lane.laneIndex;
+  const firstByClass = new Map<number, string>();
+  for (const lane of graph.lanes) {
+    if (spur.has(lane.id)) continue;
+    if (!firstByClass.has(classOfLane(lane))) firstByClass.set(classOfLane(lane), lane.id);
   }
   let stronglyConnected = 0;
-  for (const [laneIndex, first] of firstByIndex) {
+  for (const [laneClass, first] of firstByClass) {
     const fwd = reach(first, forward);
     const bwd = reach(first, backward);
     for (const lane of graph.lanes) {
-      if (lane.laneIndex !== laneIndex) continue;
+      if (classOfLane(lane) !== laneClass || spur.has(lane.id)) continue;
       if (fwd.has(lane.id) && bwd.has(lane.id)) stronglyConnected += 1;
-      else issues.push({ code: 'unreachable-segment', segmentIds: [lane.ownerId], message: `${lane.id} is not on a strongly connected route for lane index ${laneIndex}` });
+      else issues.push({ code: 'unreachable-segment', segmentIds: [lane.ownerId], message: `${lane.id} is not on a strongly connected route for lane class ${laneClass}` });
     }
   }
 
@@ -231,5 +324,6 @@ export function validateCityNetwork(network: RoadNetwork): CityValidationReport 
     segmentCount: network.segments.length,
     laneCount: graph.lanes.length,
     stronglyConnectedLaneCount: stronglyConnected,
+    deadEndLaneCount: spur.size,
   };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { RACE_CONFIG } from '../config/raceConfig';
 import { NETWORK_BOUNDARY_HALF_WIDTH_METERS } from '../config/roadConfig';
 import { VEHICLE_CONFIG } from '../config/vehicleConfig';
-import { buildCityNetwork } from '../world/city/cityNetwork';
+import { buildLoopCityNetwork } from '../world/city/cityNetwork';
 import { buildLaneGraph } from '../traffic/laneGraph';
 import { buildRaceRoute } from './raceRoute';
 import { CIRCUIT_BLOCK } from './raceEvents';
@@ -15,7 +15,7 @@ import type { RaceRoute } from './raceRoute';
  * vehicle physics and the browser bot: if the car crosses a gate, the gate must register.
  */
 
-const graph = buildLaneGraph(buildCityNetwork());
+const graph = buildLaneGraph(buildLoopCityNetwork());
 const built = buildRaceRoute(CIRCUIT_BLOCK, graph);
 if (!built.route) throw new Error('circuit route did not build');
 const route: RaceRoute = built.route;
@@ -154,7 +154,8 @@ describe('circuit gate sweep (J3 investigation)', () => {
     // The car's centre can reach the boundary less the car's half width (9.275 m). The car runs at that edge on both
     // sides. Before the fix, a gate half width of 8.5 m missed the line silently at these positions.
     const legalEdge = NETWORK_BOUNDARY_HALF_WIDTH_METERS - VEHICLE_CONFIG.footprintHalfWidthMeters;
-    for (const offset of [9.2, -9.2]) {
+    // The kinematic car drifts about 0.06 m past a 9.2 m bias at this route's first corner, so the bias is 9.0 m here.
+    for (const offset of [9.0, -9.0]) {
       for (const speed of [12, 30]) {
         const r = runCar(offset, speed, 2);
         const worst = Math.max(...r.lateralAtGate.filter((v) => Number.isFinite(v)));

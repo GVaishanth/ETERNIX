@@ -29,16 +29,15 @@ function largestStep(route: NavigationRoute): number {
 }
 
 /**
- * Every lane follows a successor edge, except one allowed turn-around: the first hop may go to the opposite lane of the
- * car's own segment (the same owner, the other direction). That is the only way from one circuit to the other.
+ * Every lane follows a successor edge, in either travel direction: a forward step goes to a successor, a wrong-way step
+ * goes to a predecessor (the same edge, travelled backward). Traffic direction is ignored by navigation.
  */
 function expectDrivable(route: NavigationRoute, graph: ReturnType<typeof buildLaneGraph>): void {
   for (let i = 1; i < route.laneIds.length; i += 1) {
     const from = graph.byId.get(route.laneIds[i - 1] ?? '');
     const to = graph.byId.get(route.laneIds[i] ?? '');
-    const turnAround = i === 1 && from !== undefined && to !== undefined && to.ownerId === from.ownerId && to.direction !== from.direction;
-    if (turnAround) continue;
-    expect(from?.successorIds ?? [], `lane ${i}`).toContain(route.laneIds[i]);
+    const edge = from?.successorIds.includes(route.laneIds[i] ?? '') || to?.successorIds.includes(route.laneIds[i - 1] ?? '');
+    expect(edge, `lane ${i}`).toBe(true);
   }
 }
 
@@ -68,7 +67,7 @@ describe('navigation to career events', () => {
         const route = buildNavigationRoute(graph, car, name === 'loop' ? PERIOD : null, goal);
         expect(route, `${event.id} route`).not.toBeNull();
         if (route === null) continue;
-        expect(route.points[0]).toEqual(car);
+        expect({ x: route.points[0]!.x, z: route.points[0]!.z }).toEqual(car);
         expect(largestStep(route), `${event.id} step`).toBeLessThan(NAVIGATION_SAMPLE_METERS + 3);
         expectDrivable(route, graph);
         expect(route.lengthMeters).toBeGreaterThan(0);
@@ -79,11 +78,11 @@ describe('navigation to career events', () => {
 
 describe('navigation across the loop seam', () => {
   it('a car just east of the seam is routed west through it, continuing past the seam in logical coordinates', () => {
-    // Row z = -201.8 is the east-west street. At 2800 m the seam is at x = 1600, which is base -1200. The car is at
-    // logical x 1500, just west of the seam. The goal is at base x -1000, which is logical 1800: 300 m to the east,
+    // Row z = -201.8 is the east-west street. At 6 km the seam is at x = 4400, which is base -1600. The car is at
+    // logical x 4300, just west of the seam. The goal is at base x -1400, which is logical 4600: 300 m to the east,
     // through the seam.
-    const car = { x: 1500, z: -201.8 };
-    const goal = garageGoal(loopGraph, { x: -1000, z: -201.8 });
+    const car = { x: 4300, z: -201.8 };
+    const goal = garageGoal(loopGraph, { x: -1400, z: -201.8 });
     expect(goal).not.toBeNull();
     if (goal === null) return;
     const route = buildNavigationRoute(loopGraph, car, PERIOD, goal);
@@ -92,9 +91,9 @@ describe('navigation across the loop seam', () => {
     expectDrivable(route, loopGraph);
     expect(largestStep(route)).toBeLessThan(NAVIGATION_SAMPLE_METERS + 3);
     const last = route.points[route.points.length - 1];
-    // The goal is at base -1000 (lane point). Continuing east in logical coordinates, the same point is at 1800.
-    expect(last?.x ?? 0).toBeGreaterThan(1700);
-    expect(last?.x ?? 0).toBeLessThan(1900);
+    // The goal is at base -1400 (lane point). Continuing east in logical coordinates, the same point is at 4600.
+    expect(last?.x ?? 0).toBeGreaterThan(4500);
+    expect(last?.x ?? 0).toBeLessThan(4700);
     // The route is about the logical distance, not the 2600 m the other way round.
     expect(route.lengthMeters).toBeGreaterThan(200);
     expect(route.lengthMeters).toBeLessThan(400);

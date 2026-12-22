@@ -50,7 +50,7 @@ Data                  src/config (tuning), src/save (localStorage), src/core (ty
 | Races | `src/race/` | Free-roam races. `E` confirms a race start and `Q` cancels it. |
 | Career | `src/career/` | Division 1 is populated. Divisions 2 to 5 are planned only (see the career plan). |
 | Garage | `src/garage/`, `src/ui/Garage.tsx` | Buy cars with credits, upgrade in tiers, paint, and choose the active car. Each purchase asks for confirmation. |
-| Vehicles | `src/vehicles/`, `src/config/vehicleCatalogue.ts` | 32 catalogue entries (20 original, 12 added in the fleet tranche). The save refers to vehicles by id only. Dev-only fleet preview: `fleet.html?id=<id>&view=<view>`. |
+| Vehicles | `src/vehicles/`, `src/config/vehicleCatalogue.ts` | 20 catalogue entries. The save refers to vehicles by id only. |
 | Navigation | `src/navigation/`, `src/ui/Minimap.tsx` | Minimap route to the next checkpoint or destination. |
 | Audio | `src/audio/` | Synthesized with the Web Audio API. There are no audio files. |
 | Save | `src/save/saveFile.ts` | Browser local storage. See the README for the keys. |

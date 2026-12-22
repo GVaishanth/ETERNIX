@@ -7,6 +7,8 @@
 export const ROAD_NETWORK_CONFIG = {
   /** Two-way road: this many lanes in each direction. Traffic keeps to the right of the centerline. */
   lanesPerDirection: 2,
+  /** Highway (CITY_HIGHWAY_ROW, CITY_DIVISION3_HIGHWAY_ROW, CITY_HIGHWAY_COLUMN): three lanes in each direction. */
+  highwayLanesPerDirection: 3,
   laneWidthMeters: 3.6,
   shoulderWidthMeters: 3,
 
@@ -51,3 +53,8 @@ export const ROAD_NETWORK_CONFIG = {
 export const NETWORK_LANE_COUNT = ROAD_NETWORK_CONFIG.lanesPerDirection * 2;
 export const NETWORK_ROAD_HALF_WIDTH_METERS = (NETWORK_LANE_COUNT * ROAD_NETWORK_CONFIG.laneWidthMeters) / 2;
 export const NETWORK_BOUNDARY_HALF_WIDTH_METERS = NETWORK_ROAD_HALF_WIDTH_METERS + ROAD_NETWORK_CONFIG.shoulderWidthMeters;
+
+/** Highway profile: the same lane width and shoulder, with more lanes. Used by the highway streets and their pads. */
+export const HIGHWAY_LANE_COUNT = ROAD_NETWORK_CONFIG.highwayLanesPerDirection * 2;
+export const HIGHWAY_ROAD_HALF_WIDTH_METERS = (HIGHWAY_LANE_COUNT * ROAD_NETWORK_CONFIG.laneWidthMeters) / 2;
+export const HIGHWAY_BOUNDARY_HALF_WIDTH_METERS = HIGHWAY_ROAD_HALF_WIDTH_METERS + ROAD_NETWORK_CONFIG.shoulderWidthMeters;

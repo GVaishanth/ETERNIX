@@ -1,4 +1,6 @@
 import type { InputState } from '../core/types';
+import { TOUCH_CONFIG } from '../config/touchConfig';
+import { mergeDriverIntent, TouchControlState } from './touch/touchControlState';
 import {
   actionForKeyCode,
   isHeldGameKeyCode,
@@ -14,6 +16,8 @@ import {
  *   - Actions (pause, reset, debug panel) are queued once per press and consumed by the game loop.
  *   - Keystrokes aimed at form controls (buttons, inputs) are ignored, except Escape, so UI
  *     interaction cannot accidentally drive the car.
+ *   - Touch driving (the joystick and the pedals, src/input/touch) is a second source of the same intent. It is merged
+ *     with the keys in sample(). Its holds are released on blur, tab hiding, and detach, like the keys.
  * The controller holds no React state. The loop calls sample() and consumeActions() once per frame.
  */
 
@@ -38,6 +42,11 @@ export interface InputAttachOptions {
 export class InputController {
   private readonly heldCodes = new Set<string>();
   private queuedActions: GameAction[] = [];
+  /**
+   * Touch driving holds. Empty until the touch layer enables them, so keyboard and mouse play never see a touch hold.
+   * Enabling is gated by the UI (the game is running and no overlay is open).
+   */
+  readonly touch = new TouchControlState(TOUCH_CONFIG.joystickDeadZone);
 
   /**
    * Attaches listeners to the window (and, if provided, the document for visibility changes).
@@ -50,10 +59,16 @@ export class InputController {
     const onKeyUp = (event: Event): void => {
       this.heldCodes.delete((event as KeyboardEvent).code);
     };
-    const onBlur = (): void => this.heldCodes.clear();
+    const onBlur = (): void => {
+      this.heldCodes.clear();
+      this.touch.releaseAll();
+    };
     const onVisibilityChange = (): void => {
       const hidden = (doc as Document | undefined)?.hidden === true;
-      if (hidden) this.heldCodes.clear();
+      if (hidden) {
+        this.heldCodes.clear();
+        this.touch.releaseAll();
+      }
       options.onVisibilityChange?.(hidden);
     };
 
@@ -68,6 +83,7 @@ export class InputController {
       view.removeEventListener('blur', onBlur);
       doc?.removeEventListener('visibilitychange', onVisibilityChange);
       this.heldCodes.clear();
+      this.touch.releaseAll();
       this.queuedActions = [];
     };
   }
@@ -84,13 +100,14 @@ export class InputController {
     return actions;
   }
 
-  /** Current driver intent from the held keys. Call once per frame. */
+  /** Current driver intent from the held keys and the touch holds. Call once per frame. */
   sample(): InputState {
-    return keysToInput(this.heldCodes);
+    return mergeDriverIntent(keysToInput(this.heldCodes), this.touch.holds());
   }
 
+  /** Held keys, then touch holds (prefixed `touch:`), for the diagnostics panel. */
   get pressedKeys(): string[] {
-    return [...this.heldCodes].sort();
+    return [...this.heldCodes].sort().concat(this.touch.labels());
   }
 
   private handleKeyDown(event: KeyboardEvent): void {

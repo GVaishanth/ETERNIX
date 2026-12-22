@@ -46,6 +46,15 @@ export function shiftBox(box: GroundBox, dx: number, dz: number): GroundBox {
 }
 
 /**
+ * True when two cars are at the same level: their heights are within TRAFFIC_CONFIG.collision.levelSeparationMeters. A car
+ * with no height counts as being on every level, so plan-only callers are unchanged.
+ */
+export function atSameLevel(a: number | undefined, b: number | undefined): boolean {
+  if (a === undefined || b === undefined) return true;
+  return Math.abs(a - b) <= TRAFFIC_CONFIG.collision.levelSeparationMeters;
+}
+
+/**
  * Finds every overlapping pair of active traffic vehicles, each pair once. The spatial hash gives the candidates, and
  * the box test confirms them. `hash` must already hold every active vehicle. On a loop, a pair across a seam is found
  * by querying the hash at the image of the box that lies beside the other vehicle.
@@ -71,6 +80,7 @@ export function findTrafficPairs(
         const other = vehicles[otherId];
         const otherBox = boxes[otherId];
         if (!other || !other.active || !otherBox) continue;
+        if (!atSameLevel(vehicle.y, other.y)) continue;
         // The other box in the frame of this vehicle: the image that sits next to it.
         const overlap = groundBoxOverlap(box, shiftBox(otherBox, -sx, -sz));
         if (overlap.overlapping) out.push({ a: vehicle, b: other, overlap });
@@ -92,6 +102,7 @@ export function findPlayerContact(
   hash: SpatialHash,
   scratch: number[],
   period: number | null,
+  playerY?: number,
 ): PlayerContact | null {
   let best: PlayerContact | null = null;
   for (const [sx, sz] of imageShifts(period)) {
@@ -102,6 +113,7 @@ export function findPlayerContact(
       const vehicle = vehicles[id];
       const box = boxes[id];
       if (!vehicle || !vehicle.active || !box) continue;
+      if (!atSameLevel(playerY, vehicle.y)) continue;
       const overlap = groundBoxOverlap(image, box);
       if (!overlap.overlapping) continue;
       if (!best || overlap.depthMeters > best.overlap.depthMeters) best = { vehicle, overlap };

@@ -46,7 +46,17 @@ export interface RaceSnapshot {
   laps: number;
   place: number | null;
   totalRacers: number;
-  /** Most recent notices, oldest first. */
+  /** Rises at each start. */
+  attemptId: number;
+  /** Checkpoints acknowledged this attempt, from the director (never from distance). */
+  gatesPassed: number;
+  /** Checkpoints in all: gates per lap times laps. */
+  checkpointTotal: number;
+  /** Gate labels in travel order, one lap. */
+  gateLabels: string[];
+  /** Route distance to the next gate, metres, while on the route. */
+  nextGateMeters: number | null;
+  /** Most recent notices, oldest first. Checkpoint acknowledgements are excluded. */
   notices: string[];
   result: RaceResultInfo | null;
   /** Session total of provisional credits. */
@@ -72,6 +82,11 @@ export const EMPTY_RACE_SNAPSHOT: RaceSnapshot = {
   raceSeconds: 0,
   timeLimitSeconds: null,
   nextGate: null,
+  attemptId: 0,
+  gatesPassed: 0,
+  checkpointTotal: 0,
+  gateLabels: [],
+  nextGateMeters: null,
   lap: 0,
   laps: 0,
   place: null,
